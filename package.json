@@ -1,0 +1,43 @@
+{
+  "name": "yt-spectrum-pipeline",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "YouTube URL/channel -> OVD MP3 -> AI metadata + poster/thumbnail -> Remotion audio-spectrum video -> scheduled YouTube upload",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "pipeline": "tsx src/cli.ts",
+    "server": "tsx src/cli.ts serve",
+    "studio": "remotion studio src/remotion/index.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "check": "tsc --noEmit && vitest run"
+  },
+  "dependencies": {
+    "@remotion/bundler": "^4.0.257",
+    "@remotion/cli": "^4.0.257",
+    "@remotion/google-fonts": "^4.0.257",
+    "@remotion/media-utils": "^4.0.257",
+    "@remotion/renderer": "^4.0.257",
+    "dotenv": "^16.6.1",
+    "googleapis": "^144.0.0",
+    "luxon": "^3.7.2",
+    "pino": "^9.14.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "remotion": "^4.0.257",
+    "sharp": "^0.33.5",
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "@types/luxon": "^3.7.6",
+    "@types/node": "^22.20.7",
+    "@types/react": "^18.3.32",
+    "pino-pretty": "^11.3.0",
+    "tsx": "^4.23.15",
+    "typescript": "^5.6.3",
+    "vitest": "^2.1.9"
+  }
+}

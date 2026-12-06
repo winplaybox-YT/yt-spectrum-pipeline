@@ -1,0 +1,128 @@
+import fs from "node:fs";
+import path from "node:path";
+import { parseArgs } from "node:util";
+import { config } from "./config.js";
+import { logger } from "./logger.js";
+import { PipelineOrchestrator, type EnqueueRequest } from "./pipelineOrchestrator.js";
+import { startServer } from "./server.js";
+import { authorizeInteractive } from "./youtubePublisher.js";
+import { YouTubeSource, parseYouTubeUrl } from "./youtubeSource.js";
+import { toUtcIso } from "./lib/time.js";
+
+const HELP = `yt-spectrum-pipeline
+
+  run <url...>       Process video / Shorts / channel / playlist URLs end-to-end
+      --ratio auto|16:9|9:16     auto = Shorts -> 9:16, videos -> 16:9 (default auto)
+      --schedule "2026-12-10 18:00"  first publish time (local time in --tz, or ISO with offset); omit = publish now
+      --tz Asia/Kolkata          timezone for --schedule (default DEFAULT_TIMEZONE)
+      --interval 24h             gap between scheduled videos of a batch (default 24h)
+      --include all|videos|shorts  channel filter (default all)
+      --limit N                  max videos from a channel
+      --batch file               newline list or JSON array of URLs (or JSON EnqueueRequest)
+      --no-upload                stop after rendering (review the mp4/thumbnail first)
+      --audio-file x.mp3         use a local mp3 instead of OVD (testing)
+      --title "..."              source title for --audio-file runs without OVD/YouTube keys
+  list <channel-url>  Preview what a channel expands to (no jobs created)
+  status [jobId]      Show jobs
+  retry <jobId>       Re-run a failed job from its failed stage
+  worker              Keep processing queued/deferred jobs (quota resumes next day)
+  serve               HTTP API + webhook (API_TOKEN / WEBHOOK_SECRET) with a background worker
+  auth                One-time YouTube OAuth consent; prints YT_REFRESH_TOKEN
+  time "<local>"      Show the UTC ISO value a schedule converts to`;
+
+async function main() {
+  const { positionals, values } = parseArgs({
+    allowPositionals: true,
+    options: {
+      ratio: { type: "string" },
+      schedule: { type: "string" },
+      tz: { type: "string" },
+      interval: { type: "string" },
+      include: { type: "string" },
+      limit: { type: "string" },
+      batch: { type: "string" },
+      "no-upload": { type: "boolean" },
+      "audio-file": { type: "string" },
+      title: { type: "string" },
+      help: { type: "boolean", short: "h" },
+    },
+  });
+  const [cmd, ...args] = positionals;
+  if (!cmd || values.help) return console.log(HELP);
+  const cfg = config();
+
+  switch (cmd) {
+    case "run": {
+      let req: EnqueueRequest = { urls: args };
+      if (values.batch) {
+        const raw = fs.readFileSync(values.batch, "utf8").trim();
+        const parsed = raw.startsWith("[") || raw.startsWith("{") ? JSON.parse(raw) : raw.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith("#"));
+        req = Array.isArray(parsed) ? { urls: [...args, ...parsed] } : { ...parsed, urls: [...args, ...(parsed.urls ?? []), ...(parsed.url ? [parsed.url] : [])] };
+      }
+      req = {
+        ...req,
+        ratio: (values.ratio as EnqueueRequest["ratio"]) ?? req.ratio ?? "auto",
+        schedule: values.schedule ?? req.schedule,
+        timezone: values.tz ?? req.timezone,
+        interval: values.interval ?? req.interval,
+        include: (values.include as EnqueueRequest["include"]) ?? req.include,
+        limit: values.limit ? Number(values.limit) : req.limit,
+        upload: values["no-upload"] ? false : req.upload,
+        audioFile: values["audio-file"] ? path.resolve(values["audio-file"]) : undefined,
+        title: values.title,
+      };
+      if (!req.urls.length) throw new Error("run: give at least one URL (or --batch)");
+      const orch = new PipelineOrchestrator(cfg, logger);
+      const jobs = await orch.enqueue(req);
+      logger.info({ jobs: jobs.length }, "jobs queued");
+      const done = await orch.drain(jobs.map((j) => j.id));
+      const all = jobs.map((j) => done.find((d) => d.id === j.id) ?? orch.store.get(j.id) ?? j);
+      console.table(all.map((j) => ({ id: j.id, state: j.state, ratio: j.ratio, publishAt: j.publishAt ?? "now", youtube: j.youtubeUrl ?? "", video: j.assets.videoPath ?? "", note: j.lastError ?? "" })));
+      if (all.some((j) => j.state === "failed")) process.exitCode = 1;
+      return;
+    }
+    case "list": {
+      const ref = parseYouTubeUrl(args[0] ?? "");
+      if (ref.kind !== "channel") throw new Error("list: give a channel URL");
+      const items = await new YouTubeSource(cfg).listChannel(ref, (values.include as "all") ?? "all", values.limit ? Number(values.limit) : undefined);
+      console.table(items.map((i) => ({ id: i.videoId, short: i.isShort, sec: i.durationSec, title: i.title.slice(0, 60) })));
+      console.log(`${items.filter((i) => !i.isShort).length} videos, ${items.filter((i) => i.isShort).length} shorts`);
+      return;
+    }
+    case "status": {
+      const orch = new PipelineOrchestrator(cfg, logger);
+      if (args[0]) return console.log(JSON.stringify(orch.store.get(args[0]) ?? null, null, 2));
+      console.table(orch.store.list().map((j) => ({ id: j.id, state: j.state, ratio: j.ratio, publishAt: j.publishAt ?? "", youtube: j.youtubeUrl ?? "", deferredUntil: j.deferredUntil ?? "", error: j.lastError ?? "" })));
+      return;
+    }
+    case "retry": {
+      const orch = new PipelineOrchestrator(cfg, logger);
+      orch.retry(args[0] ?? "");
+      const job = await orch.runJob(args[0] ?? "");
+      console.log(JSON.stringify({ id: job.id, state: job.state, youtube: job.youtubeUrl, error: job.lastError }, null, 2));
+      return;
+    }
+    case "worker":
+      return new PipelineOrchestrator(cfg, logger).loop();
+    case "serve": {
+      const orch = new PipelineOrchestrator(cfg, logger);
+      startServer(cfg, orch, logger);
+      return orch.loop();
+    }
+    case "auth": {
+      const token = await authorizeInteractive(cfg, logger);
+      console.log(`\nAdd to .env:\nYT_REFRESH_TOKEN=${token}\n`);
+      return;
+    }
+    case "time":
+      return console.log(toUtcIso(args.join(" "), values.tz ?? cfg.DEFAULT_TIMEZONE));
+    default:
+      console.log(HELP);
+      process.exitCode = 1;
+  }
+}
+
+main().catch((err) => {
+  logger.error({ err: err instanceof Error ? err.message : String(err) }, "fatal");
+  process.exit(1);
+});

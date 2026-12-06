@@ -1,0 +1,24 @@
+import { describe, expect, it } from "vitest";
+import { LIMITS, normalizeHeadline, normalizeMetadata, normalizeTags, parseJsonLoose } from "../src/metadataGenerator.js";
+
+const src = { videoId: "dQw4w9WgXcQ", url: "https://youtu.be/dQw4w9WgXcQ", title: "Source", description: "", tags: [] };
+const cfg = { CTA_TEXT: "Subscribe", CTA_LINKS: "" };
+
+describe("metadata normalization", () => {
+  it("enforces YouTube limits", () => {
+    const m = normalizeMetadata({ title: "x".repeat(300), description: "<b>y</b>".repeat(2000), tags: Array.from({ length: 200 }, (_, i) => `tag number ${i}`), thumbnailHeadline: "one two three four five six seven" }, src, "16:9", cfg);
+    expect(m.title.length).toBeLessThanOrEqual(LIMITS.title);
+    expect(m.description.length).toBeLessThanOrEqual(LIMITS.description);
+    expect(m.description).not.toMatch(/[<>]/);
+    expect(m.tags.join(",").length).toBeLessThanOrEqual(LIMITS.tagsTotal);
+    expect(m.thumbnailHeadline.split(/\s+/).length).toBeLessThanOrEqual(5);
+  });
+  it("adds #Shorts for 9:16", () => {
+    expect(normalizeMetadata({ title: "Hello" }, src, "9:16", cfg).title).toMatch(/#Shorts/);
+  });
+  it("cleans tags", () => {
+    expect(normalizeTags(["#Lofi", "lofi", 'a,"b"', "<x>", "  "])).toEqual(["lofi", "a b", "x"]);
+  });
+  it("falls back for empty headlines", () => expect(normalizeHeadline("", "Big Idea Here")).toBe("Big Idea Here"));
+  it("parses fenced JSON", () => expect(parseJsonLoose('```json\n{"title":"T"}\n```').title).toBe("T"));
+});
