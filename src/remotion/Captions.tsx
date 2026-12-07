@@ -23,10 +23,10 @@ export function captionPages(lines: CaptionLine[], size: number): CaptionLine[] 
   return pages;
 }
 
-/** The page being sung wins, then the next page's fade-in, then the latest page's fade-out tail. */
+/** The page being sung (the later one at a shared boundary) wins, then the next page's fade-in, then the latest page's fade-out tail. */
 export function activePage<P extends { start: number; end: number }>(pages: P[], t: number): P | undefined {
   return (
-    pages.find((p) => t >= p.start && t <= p.end) ??
+    [...pages].reverse().find((p) => t >= p.start && t <= p.end) ??
     pages.find((p) => t >= p.start - 0.1 && t < p.start) ??
     [...pages].reverse().find((p) => t > p.end && t <= p.end + 0.5)
   );

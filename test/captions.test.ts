@@ -101,5 +101,7 @@ describe("activePage", () => {
   it("keeps the sung page until its last word ends", () => expect(activePage([a, b, c], 2)).toBe(a));
   it("fades in the next page before its first word", () => expect(activePage([a, b, c], 4.95)).toBe(c));
   it("after a short page ends, keeps it instead of an older page", () => expect(activePage([a, b, c], 2.4)).toBe(b));
+  it("switches to the next page on the frame where it starts", () => expect(activePage([a, { start: 2, end: 3 }], 2)).toEqual({ start: 2, end: 3 }));
+
   it("shows nothing in a long gap", () => expect(activePage([a, b, c], 3.5)).toBeUndefined());
 });
