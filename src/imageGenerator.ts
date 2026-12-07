@@ -71,10 +71,11 @@ export async function hasPlainBackground(data: Buffer): Promise<boolean> {
  */
 export async function haloPoster(cut: Buffer, ratio: AspectRatio): Promise<Buffer> {
   const { width, height } = VIDEO_DIMENSIONS[ratio];
-  const box = ratio === "9:16" ? { w: Math.round(width * 0.96), h: Math.round(height * 0.52), top: Math.round(height * 0.03) } : { w: Math.round(width * 0.8), h: Math.round(height * 0.56), top: Math.round(height * 0.03) };
+  // The cut-out is trimmed tight, so leave room for the video's Ken Burns zoom (up to ~1.18x about 50%/45% plus drift).
+  const box = ratio === "9:16" ? { w: Math.round(width * 0.82), h: Math.round(height * 0.47), top: Math.round(height * 0.085) } : { w: Math.round(width * 0.76), h: Math.round(height * 0.5), top: Math.round(height * 0.085) };
   const fg = await sharp(cut).resize(box.w, box.h, { fit: "inside" }).png().toBuffer({ resolveWithObject: true });
   const narrow = ratio === "16:9" && fg.info.width < width * 0.55;
-  const left = narrow ? Math.round(width * 0.95 - fg.info.width) : Math.round((width - fg.info.width) / 2);
+  const left = narrow ? Math.round(width * 0.88 - fg.info.width) : Math.round((width - fg.info.width) / 2);
   const cx = left + fg.info.width / 2;
   const cy = box.top + fg.info.height * 0.45;
   const r = Math.max(fg.info.width, fg.info.height) * 0.62;
