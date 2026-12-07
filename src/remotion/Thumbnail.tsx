@@ -15,7 +15,8 @@ export function headlineFontSize(text: string, ratio: ThumbnailProps["ratio"]): 
 
 /**
  * Bold, high-contrast headline. Placement stays away from the corners YouTube covers:
- * 16:9 -> left/upper block (the duration badge sits bottom-right); 9:16 -> upper-middle band.
+ * 16:9 -> left/upper block (the duration badge sits bottom-right); 9:16 -> lower-middle band
+ * (the subject/deity fills the upper part; the bottom ~15% is left for the Shorts UI).
  */
 export const Thumbnail: React.FC<ThumbnailProps> = ({ ratio, imageSrc, headline, accentFrom, accentTo }) => {
   const words = headline.trim().split(/\s+/);
@@ -28,14 +29,14 @@ export const Thumbnail: React.FC<ThumbnailProps> = ({ ratio, imageSrc, headline,
       <AbsoluteFill
         style={{
           background: portrait
-            ? "linear-gradient(to bottom, rgba(0,0,0,0.05) 15%, rgba(0,0,0,0.55) 32%, rgba(0,0,0,0.55) 52%, rgba(0,0,0,0.05) 70%)"
+            ? "linear-gradient(to bottom, rgba(0,0,0,0) 55%, rgba(0,0,0,0.6) 66%, rgba(0,0,0,0.6) 84%, rgba(0,0,0,0.1) 94%)"
             : "linear-gradient(100deg, rgba(0,0,0,0.78) 0%, rgba(0,0,0,0.5) 42%, rgba(0,0,0,0) 68%)",
         }}
       />
       <div
         style={{
           position: "absolute",
-          ...(portrait ? { left: "8%", right: "8%", top: "27%", textAlign: "center" as const } : { left: "6%", top: "12%", width: "58%" }),
+          ...(portrait ? { left: "8%", right: "8%", top: "66%", textAlign: "center" as const } : { left: "6%", top: "12%", width: "58%" }),
           fontFamily: `${anton.fontFamily}, ${deva.fontFamily}, Impact, sans-serif`,
           fontSize: size,
           lineHeight: 1.02,

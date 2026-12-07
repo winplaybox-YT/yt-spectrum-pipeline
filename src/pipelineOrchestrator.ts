@@ -6,13 +6,14 @@ import { ensureDir, fileOk } from "./lib/fsx.js";
 import { PermanentError, sleep, withRetry } from "./lib/retry.js";
 import { parseInterval, toUtcIso } from "./lib/time.js";
 import { ImageGenerator } from "./imageGenerator.js";
-import { MetadataGenerator } from "./metadataGenerator.js";
+import { LIMITS, MetadataGenerator, clampBytes } from "./metadataGenerator.js";
+import { CaptionGenerator } from "./captions.js";
 import { OvdClient } from "./ovdClient.js";
 import { probeDurationSeconds, renderVideo } from "./remotion/renderVideo.js";
 import { JobStore, idempotencyKey, type JobOptions, type StoredJob } from "./jobStore.js";
 import { QuotaDeferredError, YouTubePublisher } from "./youtubePublisher.js";
 import { YouTubeSource, isShort, parseYouTubeUrl, videoUrl, type IncludeFilter } from "./youtubeSource.js";
-import type { AspectRatio, JobState, RatioOption } from "./types.js";
+import type { AspectRatio, CaptionSegment, JobState, RatioOption } from "./types.js";
 
 export interface EnqueueRequest {
   /** One or more video / Shorts / channel / playlist URLs. */
@@ -39,6 +40,7 @@ export class PipelineOrchestrator {
   private readonly ovd: OvdClient;
   private readonly meta: MetadataGenerator;
   private readonly images: ImageGenerator;
+  private readonly captions: CaptionGenerator;
   private publisher?: YouTubePublisher;
   private running = new Set<string>();
 
@@ -50,6 +52,7 @@ export class PipelineOrchestrator {
     this.ovd = new OvdClient(cfg, log);
     this.meta = new MetadataGenerator(cfg, log);
     this.images = new ImageGenerator(cfg, log);
+    this.captions = new CaptionGenerator(cfg, log);
     ensureDir(cfg.WORK_DIR);
   }
 
@@ -205,12 +208,24 @@ export class PipelineOrchestrator {
       }
       case "audio_ready": {
         if (!job.source) throw new PermanentError("source metadata missing");
-        const metadata = job.metadata ?? (await this.meta.generate(job.source, job.ratio));
+        const source = job.source;
+        let metadata = job.metadata ?? (await this.meta.generate(source, job.ratio));
         job = this.store.update(job.id, { metadata });
+        const captionsPath = path.join(dir, "captions.json");
+        if (this.cfg.CAPTIONS && job.assets.audioPath && !fileOk(captionsPath, 2)) {
+          const segments = await this.captions.generate(job.assets.audioPath, captionsPath, source);
+          if (segments) job = this.store.update(job.id, { assets: { ...job.assets, captionsPath } });
+        }
         const posterPath = path.join(dir, "poster.jpg");
         const thumbnailBasePath = path.join(dir, "thumbnail-base.jpg");
         const thumbnailPath = path.join(dir, "thumbnail.jpg");
-        if (!fileOk(posterPath)) await this.images.poster(metadata, job.ratio, job.idempotencyKey, posterPath);
+        if (!fileOk(posterPath)) {
+          const { credit } = await this.images.poster(metadata, job.ratio, job.idempotencyKey, posterPath);
+          if (credit && !metadata.description.includes(credit)) {
+            metadata = { ...metadata, description: clampBytes(`${metadata.description}\n\n${credit}`, LIMITS.description) };
+            job = this.store.update(job.id, { metadata, assets: { ...job.assets, imageCredit: credit } });
+          }
+        }
         if (!fileOk(thumbnailPath)) await this.images.thumbnail(metadata, job.ratio, job.idempotencyKey, posterPath, thumbnailBasePath, thumbnailPath, job.id);
         return this.store.setState(job.id, "assets_generated", { assets: { ...job.assets, posterPath, thumbnailBasePath, thumbnailPath } });
       }
@@ -224,6 +239,7 @@ export class PipelineOrchestrator {
             ratio: job.ratio,
             audioPath,
             posterPath,
+            captions: fileOk(job.assets.captionsPath, 2) ? (JSON.parse(fs.readFileSync(job.assets.captionsPath!, "utf8")) as CaptionSegment[]) : undefined,
             outPath: videoPath,
             concurrency: this.cfg.REMOTION_CONCURRENCY,
             crf: this.cfg.REMOTION_CRF,

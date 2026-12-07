@@ -2,6 +2,7 @@ import React from "react";
 import { AbsoluteFill, Audio, Img, interpolate, useCurrentFrame, useVideoConfig } from "remotion";
 import { useAudioData, visualizeAudio } from "@remotion/media-utils";
 import { Spectrum, toBars } from "./Spectrum";
+import { Captions } from "./Captions";
 import { resolveSrc, type SpectrumVideoProps } from "./props";
 
 /** Samples per FFT window; must be a power of two. */
@@ -42,8 +43,9 @@ export const AudioSpectrumVideo: React.FC<SpectrumVideoProps> = (props) => {
         />
       </AbsoluteFill>
       {/* Bottom scrim keeps the spectrum readable on bright artwork without hiding the poster. */}
-      <AbsoluteFill style={{ background: "linear-gradient(to bottom, rgba(0,0,0,0) 45%, rgba(0,0,0,0.25) 70%, rgba(0,0,0,0.55) 100%)" }} />
+      <AbsoluteFill style={{ background: "linear-gradient(to bottom, rgba(0,0,0,0) 45%, rgba(0,0,0,0.3) 66%, rgba(0,0,0,0.65) 100%)" }} />
       <Spectrum ratio={props.ratio} bars={bars} accentFrom={props.accentFrom} accentTo={props.accentTo} width={width} height={height} />
+      {props.captions?.length ? <Captions lines={props.captions} ratio={props.ratio} accent={props.accentFrom} /> : null}
       <Audio src={resolveSrc(props.audioSrc)} />
     </AbsoluteFill>
   );
