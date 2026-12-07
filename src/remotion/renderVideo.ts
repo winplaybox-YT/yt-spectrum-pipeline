@@ -8,6 +8,7 @@ import { bundle } from "@remotion/bundler";
 import { renderMedia, renderStill, selectComposition } from "@remotion/renderer";
 import type { Logger } from "../logger.js";
 import { ensureDir } from "../lib/fsx.js";
+import { reportProgress } from "../progress.js";
 import { COMPOSITIONS } from "./Root.js";
 import type { Ratio, SpectrumVideoProps, ThumbnailProps } from "./props.js";
 
@@ -78,7 +79,7 @@ export interface RenderVideoInput {
   crf?: number;
   timeoutMs?: number;
   analysisSampleRate?: number;
-  style?: Partial<Pick<SpectrumVideoProps, "accentFrom" | "accentTo" | "barCount" | "kenBurns" | "beatPulse" | "spectrumStyle" | "spectrumPosition" | "scrim">>;
+  style?: Partial<Pick<SpectrumVideoProps, "accentFrom" | "accentTo" | "barCount" | "kenBurns" | "beatPulse" | "spectrumStyle" | "spectrumPosition" | "spectrumSize" | "captionStyle" | "captionSize" | "captionPlacement" | "captionColor" | "scrim">>;
   log?: Logger;
 }
 
@@ -100,7 +101,7 @@ export async function renderVideo(input: RenderVideoInput): Promise<{ outPath: s
       kenBurns: true,
       beatPulse: true,
       ...(input.captions?.length ? { captions: input.captions.map(({ start, end, words }) => ({ start, end, words })) } : {}),
-      ...input.style,
+      ...Object.fromEntries(Object.entries(input.style ?? {}).filter(([, v]) => v !== undefined)),
     };
     const composition = await selectComposition({ serveUrl, id: COMPOSITIONS.video[ratio], inputProps, timeoutInMilliseconds: input.timeoutMs });
     let lastPct = -10;
@@ -120,6 +121,7 @@ export async function renderVideo(input: RenderVideoInput): Promise<{ outPath: s
       overwrite: true,
       onProgress: ({ progress, renderedFrames }) => {
         const pct = Math.floor(progress * 100);
+        reportProgress("render", pct, `${renderedFrames}/${composition.durationInFrames} frames`);
         if (pct >= lastPct + 10) {
           lastPct = pct;
           log?.info({ pct, renderedFrames, totalFrames: composition.durationInFrames }, "render progress");

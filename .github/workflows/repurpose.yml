@@ -209,7 +209,16 @@ jobs:
           IN_LIMIT: ${{ inputs.limit }}
           IN_RATIO: ${{ inputs.ratio }}
           IN_UPLOAD: ${{ inputs.upload }}
+          IN_STUDIO: ${{ inputs.studio }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
+          # Studio runs: live phase/percent for the page (requests/<id>/progress.json), pushed in the background.
+          if [ -n "$IN_STUDIO" ]; then
+            export PROGRESS_FILE="$RUNNER_TEMP/progress.json"
+            node scripts/studio-progress.cjs "$IN_STUDIO" "$PROGRESS_FILE" &
+            pusher=$!
+            trap 'kill -TERM "$pusher" 2>/dev/null; wait "$pusher" 2>/dev/null || true' EXIT
+          fi
           args=(run "$IN_URL" --ratio "$IN_RATIO" --include "$IN_INCLUDE" --interval "$IN_INTERVAL" --tz Asia/Kolkata)
           [ -n "$IN_LIMIT" ] && args+=(--limit "$IN_LIMIT")
           [ -n "$IN_SCHEDULE" ] && args+=(--schedule "$IN_SCHEDULE")

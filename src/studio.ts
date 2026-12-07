@@ -2,8 +2,21 @@ import fs from "node:fs";
 import path from "node:path";
 import sharp from "sharp";
 import { z } from "zod";
-import { overlayBand } from "./remotion/props.js";
-import { THUMBNAIL_DIMENSIONS, VIDEO_DIMENSIONS, SPECTRUM_POSITIONS, SPECTRUM_STYLES, type AspectRatio, type SpectrumPosition, type StudioOptions } from "./types.js";
+import { overlayLayout, paletteFromPixels, scrimFor, type LayoutInput } from "./remotion/layout.js";
+import {
+  CAPTION_PLACEMENTS,
+  CAPTION_STYLES,
+  DENSITIES,
+  SIZES3,
+  SPECTRUM_POSITIONS,
+  SPECTRUM_STYLES,
+  THUMBNAIL_DIMENSIONS,
+  VIDEO_DIMENSIONS,
+  type AspectRatio,
+  type StudioOptions,
+} from "./types.js";
+
+const HEX = z.string().regex(/^#[0-9a-fA-F]{6}$/, "expected a #rrggbb colour");
 
 /** request.json written by the Song to Short Studio page (docs/) next to the optional poster/thumbnail uploads. */
 const RequestSchema = z.object({
@@ -14,7 +27,14 @@ const RequestSchema = z.object({
   tags: z.array(z.string().max(60)).max(60).optional(),
   spectrumStyle: z.enum(SPECTRUM_STYLES).optional(),
   spectrumPosition: z.enum(SPECTRUM_POSITIONS).optional(),
+  spectrumSize: z.enum(SIZES3).optional(),
+  spectrumDensity: z.enum(DENSITIES).optional(),
+  spectrumColors: z.object({ from: HEX, to: HEX }).strict().optional(),
   captions: z.boolean().optional(),
+  captionStyle: z.enum(CAPTION_STYLES).optional(),
+  captionSize: z.enum(SIZES3).optional(),
+  captionPlacement: z.enum(CAPTION_PLACEMENTS).optional(),
+  captionColor: HEX.optional(),
   privacy: z.enum(["public", "unlisted", "private"]).optional(),
   autoContrast: z.boolean().optional(),
   aiDisclosure: z.boolean().optional(),
@@ -54,7 +74,14 @@ export function loadStudioRequest(dir: string): StudioRequest {
       tags: tags?.length ? tags : undefined,
       spectrumStyle: raw.spectrumStyle,
       spectrumPosition: raw.spectrumPosition,
+      spectrumSize: raw.spectrumSize,
+      spectrumDensity: raw.spectrumDensity,
+      spectrumColors: raw.spectrumColors && { from: raw.spectrumColors.from.toLowerCase(), to: raw.spectrumColors.to.toLowerCase() },
       captions: raw.captions,
+      captionStyle: raw.captionStyle,
+      captionSize: raw.captionSize,
+      captionPlacement: raw.captionPlacement,
+      captionColor: raw.captionColor?.toLowerCase(),
       privacy: raw.privacy,
       autoContrast: raw.autoContrast,
       aiDisclosure: raw.aiDisclosure,
@@ -107,17 +134,13 @@ export interface Contrast {
   scrim: number;
 }
 
-/** Pure: how dark the scrim must be for white captions/spectrum to read on this band. */
-export function scrimFor(luminance: number, detail: number): number {
-  const s = 0.4 + Math.max(0, luminance - 0.25) * 0.9 + Math.min(detail, 0.25) * 0.8;
-  return Math.round(Math.min(0.85, Math.max(0.4, s)) * 100) / 100;
-}
+export { scrimFor };
 
-/** Measure the overlay band of a poster: bright, light or busy artwork gets a stronger scrim. */
-export async function measureContrast(posterPath: string, ratio: AspectRatio, position: SpectrumPosition): Promise<Contrast> {
+/** Measure the overlay band (where this layout puts spectrum + captions): bright, light or busy artwork gets a stronger scrim. */
+export async function measureContrast(posterPath: string, layout: LayoutInput): Promise<Contrast> {
   const n = 96;
   const { data, info } = await sharp(posterPath).removeAlpha().greyscale().resize(n, n, { fit: "fill" }).raw().toBuffer({ resolveWithObject: true });
-  const band = overlayBand(ratio, position);
+  const { band } = overlayLayout(layout);
   const y0 = Math.floor(band.top * info.height);
   const y1 = Math.ceil(band.bottom * info.height);
   let sum = 0;
@@ -133,4 +156,10 @@ export async function measureContrast(posterPath: string, ratio: AspectRatio, po
   const luminance = sum / Math.max(1, count);
   const detail = grad / Math.max(1, count);
   return { luminance, detail, scrim: scrimFor(luminance, detail) };
+}
+
+/** Spectrum colours from the poster: its dominant vivid hue (bright + a neighbouring hue); grey/dull art gets gold. */
+export async function posterPalette(posterPath: string): Promise<{ from: string; to: string }> {
+  const { data } = await sharp(posterPath).removeAlpha().resize(48, 48, { fit: "fill" }).raw().toBuffer({ resolveWithObject: true });
+  return paletteFromPixels(data, 3);
 }

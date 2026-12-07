@@ -95,10 +95,21 @@ export const THUMBNAIL_DIMENSIONS: Record<AspectRatio, Dimensions> = {
 
 export const FPS = 30;
 
-export const SPECTRUM_STYLES = ["bars", "mirror", "dots"] as const;
-export type SpectrumStyle = (typeof SPECTRUM_STYLES)[number];
-export const SPECTRUM_POSITIONS = ["bottom", "middle"] as const;
-export type SpectrumPosition = (typeof SPECTRUM_POSITIONS)[number];
+export {
+  SPECTRUM_STYLES,
+  SPECTRUM_POSITIONS,
+  SIZES3,
+  DENSITIES,
+  CAPTION_STYLES,
+  CAPTION_PLACEMENTS,
+  type SpectrumStyle,
+  type SpectrumPosition,
+  type Size3,
+  type Density,
+  type CaptionStyle,
+  type CaptionPlacement,
+} from "./remotion/layout.js";
+import type { CaptionPlacement, CaptionStyle, Density, Size3, SpectrumPosition, SpectrumStyle } from "./remotion/layout.js";
 export type Privacy = "public" | "unlisted" | "private";
 
 /** Choices made on the Song to Short Studio page; every field is optional (missing = pipeline default). */
@@ -110,6 +121,17 @@ export interface StudioOptions {
   tags?: string[];
   spectrumStyle?: SpectrumStyle;
   spectrumPosition?: SpectrumPosition;
+  spectrumSize?: Size3;
+  /** Number of bars: low / medium / high. */
+  spectrumDensity?: Density;
+  /** Spectrum gradient; missing = picked from the poster's dominant colour. */
+  spectrumColors?: { from: string; to: string };
+  captionStyle?: CaptionStyle;
+  captionSize?: Size3;
+  /** Lyrics under or above the spectrum. */
+  captionPlacement?: CaptionPlacement;
+  /** Colour of the sung word; missing = the spectrum's main colour. */
+  captionColor?: string;
   /** false = spectrum only, no lyrics captions. */
   captions?: boolean;
   /** Visibility of an immediate upload (a scheduled one is private until publishAt). */

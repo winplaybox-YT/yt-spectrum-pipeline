@@ -7,9 +7,9 @@ import { describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.js";
 import { logger } from "../src/logger.js";
 import { PipelineOrchestrator, applyStudioMetadata } from "../src/pipelineOrchestrator.js";
-import { fitUserPoster, fitUserThumbnail, loadStudioRequest, measureContrast, scrimFor } from "../src/studio.js";
+import { fitUserPoster, fitUserThumbnail, loadStudioRequest, measureContrast, posterPalette, scrimFor } from "../src/studio.js";
 import { nextSlot } from "../src/lib/time.js";
-import { scrimGradient } from "../src/remotion/AudioSpectrumVideo.js";
+import { overlayLayout, scrimGradient } from "../src/remotion/layout.js";
 
 const tmp = (p: string) => fs.mkdtempSync(path.join(os.tmpdir(), p));
 const solid = (file: string, w: number, h: number, c: { r: number; g: number; b: number }) =>
@@ -30,6 +30,37 @@ describe("studio request", () => {
     expect(r.options).toMatchObject({ title: undefined, tags: ["a", "b"], spectrumStyle: "dots", privacy: "unlisted", userPoster: true, userThumbnail: false });
     fs.writeFileSync(path.join(dir, "request.json"), JSON.stringify({ url: "https://youtu.be/aaaaaaaaaaa", spectrumStyle: "laser" }));
     expect(() => loadStudioRequest(dir)).toThrow();
+  });
+
+  it("validates and keeps the spectrum + caption options", () => {
+    const dir = tmp("req-");
+    const write = (extra: object) => fs.writeFileSync(path.join(dir, "request.json"), JSON.stringify({ url: "https://youtu.be/aaaaaaaaaaa", ...extra }));
+    write({ spectrumStyle: "circle", spectrumPosition: "top", spectrumSize: "l", spectrumDensity: "high", spectrumColors: { from: "#FFAA00", to: "#ff0000" }, captionStyle: "pop", captionSize: "s", captionPlacement: "above", captionColor: "#00FF00" });
+    expect(loadStudioRequest(dir).options).toMatchObject({
+      spectrumStyle: "circle",
+      spectrumPosition: "top",
+      spectrumSize: "l",
+      spectrumDensity: "high",
+      spectrumColors: { from: "#ffaa00", to: "#ff0000" },
+      captionStyle: "pop",
+      captionSize: "s",
+      captionPlacement: "above",
+      captionColor: "#00ff00",
+    });
+    for (const bad of [{ captionColor: "red" }, { spectrumColors: { from: "#fff", to: "#000000" } }, { spectrumSize: "xl" }, { captionStyle: "neon" }, { spectrumPosition: "left" }, { ratio: "4:3" }, { url: "not a url" }]) {
+      write(bad);
+      expect(() => loadStudioRequest(dir), JSON.stringify(bad)).toThrow();
+    }
+  });
+
+  it("spectrum colours follow the poster's dominant hue; dull art gets gold", async () => {
+    const dir = tmp("pal-");
+    const blue = await posterPalette(await solid(path.join(dir, "b.png"), 64, 64, { r: 20, g: 60, b: 230 }));
+    const grey = await posterPalette(await solid(path.join(dir, "g.png"), 64, 64, { r: 128, g: 128, b: 128 }));
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(blue.from.slice(i, i + 2), 16));
+    expect(b).toBeGreaterThan(r!);
+    expect(b).toBeGreaterThan(g!);
+    expect(grey).toEqual({ from: "#ffd36b", to: "#ff8a1f" });
   });
 
   it("title/description/tags from the page win over generated ones", () => {
@@ -54,18 +85,18 @@ describe("user images", () => {
 
   it("bright and busy posters get a stronger scrim than dark ones", async () => {
     const dir = tmp("con-");
-    const dark = await measureContrast(await solid(path.join(dir, "d.png"), 540, 960, { r: 10, g: 10, b: 20 }), "9:16", "bottom");
-    const white = await measureContrast(await solid(path.join(dir, "w.png"), 540, 960, { r: 250, g: 250, b: 250 }), "9:16", "bottom");
+    const dark = await measureContrast(await solid(path.join(dir, "d.png"), 540, 960, { r: 10, g: 10, b: 20 }), { ratio: "9:16", position: "bottom" });
+    const white = await measureContrast(await solid(path.join(dir, "w.png"), 540, 960, { r: 250, g: 250, b: 250 }), { ratio: "9:16", position: "bottom" });
     const noise = Buffer.alloc(540 * 960 * 3);
     for (let i = 0; i < noise.length; i++) noise[i] = (i * 7919) % 251;
     const busyFile = path.join(dir, "n.png");
     await sharp(noise, { raw: { width: 540, height: 960, channels: 3 } }).png().toFile(busyFile);
-    const busy = await measureContrast(busyFile, "9:16", "middle");
+    const busy = await measureContrast(busyFile, { ratio: "9:16", position: "middle" });
     expect(dark.scrim).toBe(0.4);
     expect(white.scrim).toBeGreaterThanOrEqual(0.75);
     expect(busy.scrim).toBeGreaterThan(dark.scrim);
     expect(scrimFor(1, 1)).toBe(0.85);
-    expect(scrimGradient("9:16", "middle", 0.6)).toContain("rgba(0,0,0,0.6)");
+    expect(scrimGradient(overlayLayout({ ratio: "9:16", position: "middle" }), "middle", 0.6)).toContain("rgba(0,0,0,0.6)");
   });
 });
 

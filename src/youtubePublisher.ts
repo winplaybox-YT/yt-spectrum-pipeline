@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { reportProgress } from "./progress.js";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
@@ -172,6 +173,7 @@ export class YouTubePublisher {
         {
           onUploadProgress: (e: { bytesRead: number }) => {
             const pct = Math.floor((e.bytesRead / size) * 100);
+            reportProgress("upload", pct);
             if (pct >= lastPct + 10) {
               lastPct = pct;
               this.log.info({ pct }, "youtube upload progress");

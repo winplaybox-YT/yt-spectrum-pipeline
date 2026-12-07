@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { reportProgress } from "./progress.js";
 import type { Config } from "./config.js";
 import type { Logger } from "./logger.js";
 import { fetchWithTimeout, jsonOrThrow } from "./lib/http.js";
@@ -177,6 +178,7 @@ export class OvdClient {
       if (job.progress !== undefined && job.progress !== last) {
         last = job.progress;
         this.log.debug({ ovdJob: jobId, status: job.status, progress: job.progress }, "ovd job progress");
+        reportProgress("audio", job.progress, `OVD ${job.status}`);
       }
       if (job.status === "done") return job;
       if (job.status === "failed" || job.status === "cancelled") throw new HttpError(`OVD job ${jobId} ${job.status}: ${job.error ?? ""}`, 502);

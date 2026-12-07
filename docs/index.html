@@ -144,10 +144,28 @@
       <p class="lead sm">Tumhari poster dark, bright ya busy ho sakti hai. Auto-contrast har image ke hisaab se scrim lagata hai, taaki spectrum aur caption hamesha padhne me aaye.</p>
       <div class="overlay">
         <div class="card controls">
-          <div class="field"><div class="label">Spectrum</div><div class="opts sm" id="style" data-kind="amber"><button data-v="bars" class="on">Bars</button><button data-v="mirror">Mirror</button><button data-v="dots">Dots</button></div></div>
-          <div class="field"><div class="label">Position</div><div class="opts sm" id="position" data-kind="amber"><button data-v="bottom" class="on">Neeche</button><button data-v="middle">Beech me</button></div></div>
+          <div class="group-title">Spectrum</div>
+          <div class="field"><div class="label">Style</div><div class="opts sm" id="style" data-kind="amber"><button data-v="bars" class="on">Bars</button><button data-v="mirror">Mirror</button><button data-v="dots">Dots</button><button data-v="wave">Wave</button><button data-v="circle">Circle</button></div></div>
+          <div class="field"><div class="label">Position</div><div class="opts sm" id="position" data-kind="amber"><button data-v="bottom" class="on">Neeche</button><button data-v="middle">Beech me</button><button data-v="top">Upar</button></div></div>
+          <div class="row2 tight">
+            <div class="field"><div class="label">Size</div><div class="opts sm" id="specSize" data-kind="amber"><button data-v="s">S</button><button data-v="m" class="on">M</button><button data-v="l">L</button></div></div>
+            <div class="field"><div class="label">Bars</div><div class="opts sm" id="density" data-kind="amber"><button data-v="low">Kam</button><button data-v="medium" class="on">Normal</button><button data-v="high">Zyada</button></div></div>
+          </div>
+          <div class="field"><div class="label">Rang</div><div class="swatches" id="specColor" role="radiogroup" aria-label="Spectrum rang"></div><div class="custom hidden" id="specCustom"><label>From <input type="color" id="specFrom" value="#ffd36b"></label><label>To <input type="color" id="specTo" value="#ff8a1f"></label></div></div>
+          <div class="group-title sep">Caption</div>
+          <div class="field"><div class="label">Lyrics caption</div><button id="capOn" class="toggle on" aria-pressed="true"></button><div class="hint xs" id="capNote"></div></div>
+          <div class="capopts" id="capOpts">
+            <div class="field"><div class="label">Style</div><div class="opts sm" id="capStyle" data-kind="amber"><button data-v="karaoke" class="on">Karaoke</button><button data-v="pop">Pop</button><button data-v="plain">Plain</button><button data-v="boxed">Box</button></div></div>
+            <div class="row2 tight">
+              <div class="field"><div class="label">Size</div><div class="opts sm" id="capSize" data-kind="amber"><button data-v="s">S</button><button data-v="m" class="on">M</button><button data-v="l">L</button></div></div>
+              <div class="field"><div class="label">Jagah</div><div class="opts sm" id="capPlace" data-kind="amber"><button data-v="below" class="on">Spectrum ke neeche</button><button data-v="above">Upar</button></div></div>
+            </div>
+            <div class="field"><div class="label">Highlight rang</div><div class="swatches" id="capColor" role="radiogroup" aria-label="Caption highlight rang"></div><div class="custom hidden" id="capCustom"><label>Rang <input type="color" id="capPick" value="#7cf7ff"></label></div></div>
+          </div>
+          <div class="group-title sep">Image</div>
           <div class="field"><div class="label">Auto-contrast</div><button id="autoContrast" class="toggle on" aria-pressed="true"></button><div class="hint xs" id="contrastNote"></div></div>
-          <div class="hint sep">Caption: audio ke words ke saath sync, current word highlight hota hai. Safe zone: neeche 18% me YouTube ka UI aata hai, isliye caption usse upar rakhi hai.</div>
+          <div class="field"><div class="label">Preview ratio</div><div class="opts sm" id="pvRatio" data-kind="teal"><button data-v="9:16">9:16 Short</button><button data-v="16:9">16:9 Video</button></div><div class="hint xs" id="pvRatioNote"></div></div>
+          <div class="hint sep" id="safeNote"></div>
           <button class="btn-primary lg full" data-go="4">Next: YT details</button>
         </div>
         <div class="tiles" id="tiles"></div>
@@ -203,7 +221,7 @@
           <p id="goMsg" class="msg"></p>
         </div>
         <div class="col-side">
-          <div class="card status"><div class="card-title">Live status</div><div id="timeline" class="timeline"></div><div id="runLink" class="small muted"></div></div>
+          <div class="card status"><div class="card-title">Live status</div><div id="progress" class="progress hidden" aria-live="polite"><div class="meta"><span id="pPhase"></span><span id="pPct"></span></div><div class="bar" role="progressbar" aria-label="Kul progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i></i></div><div id="pElapsed" class="hint xs"></div></div><div id="timeline" class="timeline"></div><div id="runLink" class="small muted"></div></div>
           <div class="card preview-row"><div class="pvbox"><img id="pvThumb" class="pv" alt="" /></div><div class="small muted" id="pvText">Thumbnail + video + details ek saath attach honge.</div></div>
         </div>
       </div>

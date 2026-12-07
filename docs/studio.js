@@ -1,6 +1,8 @@
 // Song to Short Studio: a static GitHub Pages front end for the repurpose workflow (design: Claude "Song to Short Studio - Steps").
 // Uploads the optional poster/thumbnail + request.json to requests/<id>/ on the spectrum-uploads branch,
 // dispatches repurpose.yml with studio=<id>, then polls the run and requests/<id>/result.json.
+import { overlayLayout, scrimStops, barCountFor, paletteFromPixels, scrimFor, SAFE, GOLD } from "./layout.js";
+
 const OWNER = "winplaybox-YT";
 const REPO = "yt-spectrum-pipeline";
 const BRANCH = "spectrum-uploads";
@@ -190,7 +192,7 @@ document.querySelectorAll(".opts[id]").forEach((g) =>
 function onChange(id) {
   if (id === "owner" || id === "want") sourceTexts();
   if (id === "ratio") (updatePrompts(), sourceTexts());
-  if (id === "style" || id === "position") drawTiles();
+  if (["style", "position", "specSize", "density", "capStyle", "capSize", "capPlace", "ratio", "want"].includes(id) && state.view === 3) drawTiles();
   if (id === "when" || id === "privacy") refreshPublish();
   renderHeader();
   refreshChecks();
@@ -437,18 +439,105 @@ document.querySelectorAll(".imgcard").forEach((card) => {
   });
 });
 
-// ---------- step 3: overlay preview (same rules as src/studio.ts + AudioSpectrumVideo) ----------
-const BAND = { bottom: { "9:16": [0.52, 0.82], "16:9": [0.6, 0.96] }, middle: { "9:16": [0.37, 0.66], "16:9": [0.3, 0.72] } };
-const scrimFor = (lum, detail) => Math.round(Math.min(0.85, Math.max(0.4, 0.4 + Math.max(0, lum - 0.25) * 0.9 + Math.min(detail, 0.25) * 0.8)) * 100) / 100;
-function measure(el, r, pos) {
+// ---------- step 3: overlay preview (same layout as the render: docs/layout.js is built from src/remotion/layout.ts) ----------
+const SPEC_COLORS = [
+  ["auto", "Auto (poster se)", null],
+  ["gold", "Gold", GOLD],
+  ["saffron", "Bhagwa", { from: "#ffb347", to: "#ff5a1f" }],
+  ["neon", "Neon", { from: "#7cf7ff", to: "#ff4fd8" }],
+  ["ocean", "Ocean", { from: "#6ee7ff", to: "#2563eb" }],
+  ["white", "White", { from: "#ffffff", to: "#c9d2e3" }],
+  ["custom", "Custom", null],
+];
+const CAP_COLORS = [
+  ["auto", "Spectrum jaisa", null],
+  ["gold", "Gold", "#ffd36b"],
+  ["cyan", "Cyan", "#7cf7ff"],
+  ["pink", "Pink", "#ff4fd8"],
+  ["green", "Green", "#8dff7a"],
+  ["custom", "Custom", null],
+];
+const HEXRE = /^#[0-9a-f]{6}$/i;
+state.look = { specColor: "auto", capColor: "auto", captions: true, pvRatio: null, palette: null };
+function swatches(id, list, key) {
+  const auto = state.look.palette || GOLD;
+  $(id).innerHTML = list
+    .map(([v, name, c]) => {
+      const bg = v === "auto" ? (key === "specColor" ? `linear-gradient(90deg,${auto.from},${auto.to})` : "linear-gradient(90deg,#fff,#7cf7ff)") : v === "custom" ? "conic-gradient(red,yellow,lime,cyan,blue,magenta,red)" : typeof c === "string" ? c : `linear-gradient(90deg,${c.from},${c.to})`;
+      return `<button type="button" role="radio" data-v="${v}" aria-checked="${state.look[key] === v}" class="${state.look[key] === v ? "on" : ""}"><i style="background:${bg}"></i>${name}</button>`;
+    })
+    .join("");
+}
+function bindSwatches(id, list, key, custom) {
+  $(id).addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    state.look[key] = b.dataset.v;
+    $(custom).classList.toggle("hidden", b.dataset.v !== "custom");
+    swatches(id, list, key);
+    drawTiles();
+  });
+}
+bindSwatches("specColor", SPEC_COLORS, "specColor", "specCustom");
+bindSwatches("capColor", CAP_COLORS, "capColor", "capCustom");
+["specFrom", "specTo", "capPick"].forEach((k) => $(k).addEventListener("input", () => drawTiles()));
+$("capOn").onclick = () => ((state.look.captions = !state.look.captions), drawTiles(), refreshChecks());
+$("pvRatio").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (b) (state.look.pvRatio = b.dataset.v === ratio() ? null : b.dataset.v), drawTiles();
+});
+/** What the request sends for the overlay (undefined = pipeline default / poster palette). */
+function lookRequest() {
+  const sc = SPEC_COLORS.find(([v]) => v === state.look.specColor);
+  const spectrumColors = state.look.specColor === "custom" ? { from: $("specFrom").value.toLowerCase(), to: $("specTo").value.toLowerCase() } : sc?.[2] || undefined;
+  const cc = CAP_COLORS.find(([v]) => v === state.look.capColor);
+  const captionColor = state.look.capColor === "custom" ? $("capPick").value.toLowerCase() : cc?.[2] || undefined;
+  return {
+    spectrumStyle: seg("style"),
+    spectrumPosition: seg("position"),
+    spectrumSize: seg("specSize"),
+    spectrumDensity: seg("density"),
+    ...(spectrumColors ? { spectrumColors } : {}),
+    captionStyle: seg("capStyle"),
+    captionSize: seg("capSize"),
+    captionPlacement: seg("capPlace"),
+    ...(captionColor ? { captionColor } : {}),
+  };
+}
+const captionsOn = () => state.look.captions && seg("want") !== "audio";
+function layoutFor(r) {
+  const l = lookRequest();
+  return { ratio: r, position: l.spectrumPosition, style: l.spectrumStyle, size: l.spectrumSize, captions: captionsOn(), captionSize: l.captionSize, captionPlacement: l.captionPlacement };
+}
+/** Poster drawn the way the pipeline fits it: cover when the ratio is close, else blurred fill + whole image. */
+function drawBg(x, img, W, H) {
+  x.fillStyle = "#05060a";
+  x.fillRect(0, 0, W, H);
+  const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+  const ir = iw / ih, fr = W / H;
+  if (Math.abs(Math.log(ir / fr)) < 0.12) {
+    const [sw, sh] = ir > fr ? [ih * fr, ih] : [iw, iw / fr];
+    x.drawImage(img, (iw - sw) / 2, (ih - sh) / 2, sw, sh, 0, 0, W, H);
+  } else {
+    x.filter = `blur(${Math.max(4, W / 30)}px) brightness(0.5)`;
+    const s0 = Math.max(W / iw, H / ih);
+    x.drawImage(img, (W - iw * s0) / 2, (H - ih * s0) / 2, iw * s0, ih * s0);
+    x.filter = "none";
+    const s = Math.min(W / iw, H / ih);
+    x.drawImage(img, (W - iw * s) / 2, (H - ih * s) / 2, iw * s, ih * s);
+  }
+}
+/** Same measure as src/studio.ts measureContrast, on the fitted frame. */
+function measure(el, input) {
   const n = 96;
-  const c = Object.assign(document.createElement("canvas"), { width: n, height: n });
-  const x = c.getContext("2d");
-  x.drawImage(el, 0, 0, n, n);
-  const px = x.getImageData(0, 0, n, n).data;
+  const H = input.ratio === "9:16" ? Math.round((n * 16) / 9) : Math.round((n * 9) / 16);
+  const c = Object.assign(document.createElement("canvas"), { width: n, height: H });
+  const x = c.getContext("2d", { willReadFrequently: true });
+  drawBg(x, el, n, H);
+  const px = x.getImageData(0, 0, n, H).data;
   const g = (i) => (0.2126 * px[i * 4] + 0.7152 * px[i * 4 + 1] + 0.0722 * px[i * 4 + 2]) / 255;
-  const [t, b] = BAND[pos][r];
-  const y0 = Math.floor(t * n), y1 = Math.ceil(b * n);
+  const { band } = overlayLayout(input);
+  const y0 = Math.floor(band.top * H), y1 = Math.ceil(band.bottom * H);
   let sum = 0, grad = 0, cnt = 0;
   for (let y = y0; y < y1; y++)
     for (let xx = 0; xx < n; xx++) {
@@ -457,7 +546,9 @@ function measure(el, r, pos) {
       if (xx + 1 < n && y + 1 < y1) grad += Math.abs(v - g(y * n + xx + 1)) + Math.abs(v - g((y + 1) * n + xx));
       cnt++;
     }
-  return { luminance: sum / cnt, detail: grad / cnt, scrim: scrimFor(sum / cnt, grad / cnt) };
+  const lum = sum / Math.max(1, cnt), det = grad / Math.max(1, cnt);
+  const p = x.getImageData(0, 0, n, H).data;
+  return { luminance: lum, detail: det, scrim: scrimFor(lum, det), palette: paletteFromPixels(p, 4) };
 }
 /** Sample backgrounds like the design's tiles: dark, bright and busy/realistic. */
 function sample(kind, W, H) {
@@ -465,12 +556,13 @@ function sample(kind, W, H) {
   const x = c.getContext("2d");
   if (kind === "busy") {
     const cols = ["#C65D3B", "#2E6F8E", "#E8C547", "#4B8B4F"];
+    const st = Math.max(10, Math.min(W, H) / 12);
     x.save();
     x.translate(W / 2, H / 2);
     x.rotate(-Math.PI / 4);
-    for (let i = -40; i < 40; i++) {
+    for (let i = -80; i < 80; i++) {
       x.fillStyle = cols[(i + 400) % 4];
-      x.fillRect(i * 18, -H * 2, 18, H * 4);
+      x.fillRect(i * st, -H * 2, st, H * 4);
     }
     x.restore();
   } else {
@@ -481,110 +573,244 @@ function sample(kind, W, H) {
   }
   return c;
 }
+/** Tile size from the space the tiles column actually has (phone: 1-2 per row, desktop: all in a row). */
+function tileSize(r, n) {
+  const cw = Math.max(240, $("tiles").clientWidth || 600);
+  const gap = 20;
+  if (r === "9:16") {
+    const cols = Math.max(1, Math.min(n, Math.floor((cw + gap) / (150 + gap))));
+    const w = Math.min(240, Math.floor((cw - gap * (cols - 1)) / cols));
+    return [w, Math.round((w * 16) / 9)];
+  }
+  const cols = cw >= 2 * 280 + gap ? 2 : 1;
+  const w = Math.min(420, Math.floor((cw - gap * (cols - 1)) / cols));
+  return [w, Math.round((w * 9) / 16)];
+}
 let anim;
+let tilesWidth = 0;
 function drawTiles() {
   cancelAnimationFrame(anim);
-  const r = ratio();
+  const jobRatio = ratio();
+  const r = state.look.pvRatio || jobRatio;
+  setSeg("pvRatio", r);
+  $("pvRatioNote").textContent = r === jobRatio ? `Video ${jobRatio} me banegi${seg("ratio") === "auto" ? " (source ke hisaab se auto)" : ""}.` : `Sirf preview: video ${jobRatio} me banegi. Step 1 me ratio badlo.`;
   const portrait = r === "9:16";
-  const [W, H] = portrait ? [210, 373] : [340, 191];
-  const pos = seg("position");
   const own = state.images.poster?.el;
+  const n = own ? 4 : 3;
+  const [W, H] = tileSize(r, n);
+  tilesWidth = $("tiles").clientWidth;
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const input = layoutFor(r);
+  const layout = overlayLayout(input);
+  const look = lookRequest();
   const list = [
     ...(own ? [{ name: "Tumhari poster", el: own, own: true }] : []),
-    { name: "Dark image", el: sample("dark", W, H) },
-    { name: "Bright image", el: sample("bright", W, H) },
-    { name: "Busy / realistic", el: sample("busy", W, H) },
-  ].map((t) => ({ ...t, c: measure(t.el, r, pos) }));
+    { name: "Dark image", el: sample("dark", W * dpr, H * dpr) },
+    { name: "Bright image", el: sample("bright", W * dpr, H * dpr) },
+    { name: "Busy / realistic", el: sample("busy", W * dpr, H * dpr) },
+  ].map((t) => ({ ...t, c: measure(t.el, input) }));
+  state.look.palette = own ? list[0].c.palette : null;
+  swatches("specColor", SPEC_COLORS, "specColor");
+  swatches("capColor", CAP_COLORS, "capColor");
+  const colorsOf = (t) => look.spectrumColors || t.c.palette;
   const scrimOf = (t) => (state.autoContrast ? t.c.scrim : 0.15);
   const pct = (v) => `${Math.round(v * 100)}%`;
   const offNote = { "Dark image": "Scrim off", "Bright image": "Scrim off: spectrum kho jata hai", "Busy / realistic": "Scrim off: caption bheed me", "Tumhari poster": "Scrim off" };
   $("tiles").innerHTML = list
-    .map((t, i) => `<div class="tile${t.own ? " own" : ""}"><canvas data-i="${i}" width="${W * 2}" height="${H * 2}" style="width:${W}px;height:${H}px"></canvas><div class="name">${t.name}</div><div class="note">${state.autoContrast ? `Scrim ${pct(t.c.scrim)}${t.own ? ` · brightness ${pct(t.c.luminance)}, detail ${pct(t.c.detail)}` : ""}` : offNote[t.name]}</div></div>`)
+    .map((t, i) => `<div class="tile${t.own ? " own" : ""}" style="width:${W}px"><canvas data-i="${i}" width="${W * dpr}" height="${H * dpr}" style="width:${W}px;height:${H}px" aria-label="${t.name} preview"></canvas><div class="name">${t.name}</div><div class="note">${state.autoContrast ? `Scrim ${pct(t.c.scrim)}${t.own ? ` · brightness ${pct(t.c.luminance)}, detail ${pct(t.c.detail)}` : ""}` : offNote[t.name]}</div></div>`)
     .join("");
   const demo = list.filter((t) => !t.own);
   $("autoContrast").textContent = state.autoContrast ? "On: image ke hisaab se scrim" : "Off: koi scrim nahi";
   $("autoContrast").classList.toggle("on", state.autoContrast);
   $("autoContrast").setAttribute("aria-pressed", String(state.autoContrast));
   $("contrastNote").textContent = `Image ki brightness aur detail naap ke scrim ki strength set hoti hai: ${demo.map((t) => `${t.name.split(" ")[0].toLowerCase()} ${pct(t.c.scrim)}`).join(", ")}.${own ? "" : " Poster upload nahi hui to workflow wali image pe bhi yahi rule lagega."}`;
+  const audioOnly = seg("want") === "audio";
+  $("capOn").textContent = captionsOn() ? "On: lyrics word-by-word" : audioOnly ? "Off: Step 1 me 'sirf audio' chuna hai" : "Off: sirf spectrum";
+  $("capOn").classList.toggle("on", captionsOn());
+  $("capOn").setAttribute("aria-pressed", String(captionsOn()));
+  $("capOn").disabled = audioOnly;
+  $("capOpts").classList.toggle("off", !captionsOn());
+  $("capNote").textContent = captionsOn() ? `Ek baar me ${layout.capWords} shabd, current shabd highlight. ${seg("capStyle") === "plain" ? "Plain me highlight nahi hota." : ""}` : "";
+  const sz = SAFE[r];
+  $("safeNote").textContent = portrait
+    ? `Safe zone (9:16): upar ${pct(sz.top)} aur neeche ${pct(1 - sz.bottom)} me Shorts ka UI aata hai, right side pe buttons. Spectrum aur caption apne aap is ke andar shift hote hain, size jo bhi chuno.`
+    : `Safe zone (16:9): neeche ${pct(1 - sz.bottom)} me player controls aur upar ${pct(sz.top)} me title aata hai. Spectrum aur caption apne aap is ke andar rehte hain.`;
   const canvases = [...$("tiles").querySelectorAll("canvas")];
-  const levels = new Array(portrait ? 48 : 64).fill(0.2);
+  const bgs = list.map((t) => {
+    const c = Object.assign(document.createElement("canvas"), { width: W * dpr, height: H * dpr });
+    drawBg(c.getContext("2d"), t.el, W * dpr, H * dpr);
+    return c;
+  });
+  const count = barCountFor(r, look.spectrumDensity);
+  const levels = new Array(count).fill(0.2);
+  const words = demoWords();
   const t0 = performance.now();
+  const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
   const frame = (now) => {
     const t = (now - t0) / 1000;
     for (let i = 0; i < levels.length; i++) levels[i] += ((0.5 + 0.5 * Math.sin(t * (3 + (i % 7)) + i)) * (1 - i / levels.length) * 0.9 + Math.random() * 0.15 - levels[i]) * 0.25;
-    canvases.forEach((cv, i) => drawFrame(cv, list[i].el, scrimOf(list[i]), r, pos, seg("style"), levels, t));
-    anim = requestAnimationFrame(frame);
+    canvases.forEach((cv, i) => {
+      const colors = colorsOf(list[i]);
+      drawFrame(cv, bgs[i], scrimOf(list[i]), { layout, look, colors, accent: look.captionColor || colors.from, position: look.spectrumPosition, words, captions: captionsOn() }, levels, t);
+    });
+    if (!reduce) anim = requestAnimationFrame(frame);
   };
   anim = requestAnimationFrame(frame);
 }
+new ResizeObserver(() => {
+  if (state.view === 3 && Math.abs($("tiles").clientWidth - tilesWidth) > 8) drawTiles();
+}).observe($("tiles"));
+function demoWords() {
+  const d = subject();
+  return `${d.hi} बोलो ${d.hi} सदा सहाय`.split(/\s+/).filter(Boolean);
+}
 $("autoContrast").onclick = () => ((state.autoContrast = !state.autoContrast), drawTiles());
-function drawFrame(cv, img, scrim, r, pos, style, levels, t) {
+function drawFrame(cv, bg, scrim, o, levels, t) {
   const x = cv.getContext("2d");
   const W = cv.width, H = cv.height;
-  const portrait = r === "9:16";
-  x.fillStyle = "#05060a";
-  x.fillRect(0, 0, W, H);
-  const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
-  const ir = iw / ih, fr = W / H;
-  if (Math.abs(Math.log(ir / fr)) < 0.12) {
-    const [sw, sh] = ir > fr ? [ih * fr, ih] : [iw, iw / fr];
-    x.drawImage(img, (iw - sw) / 2, (ih - sh) / 2, sw, sh, 0, 0, W, H);
-  } else {
-    x.filter = "blur(14px) brightness(0.5)";
-    x.drawImage(img, 0, 0, W, H);
-    x.filter = "none";
-    const s = Math.min(W / iw, H / ih);
-    x.drawImage(img, (W - iw * s) / 2, (H - ih * s) / 2, iw * s, ih * s);
-  }
-  const [bt, bb] = BAND[pos][r];
+  const { layout: L, look, colors } = o;
+  x.drawImage(bg, 0, 0);
   const sg = x.createLinearGradient(0, 0, 0, H);
-  const a = (k) => `rgba(0,0,0,${scrim * k})`;
-  const cl = (v) => Math.min(1, Math.max(0, v));
-  if (pos === "middle") {
-    sg.addColorStop(cl(bt - 0.12), "rgba(0,0,0,0)"); sg.addColorStop(cl(bt + 0.04), a(1)); sg.addColorStop(cl(bb - 0.04), a(1)); sg.addColorStop(cl(bb + 0.12), "rgba(0,0,0,0)");
-  } else {
-    sg.addColorStop(cl(bt - 0.14), "rgba(0,0,0,0)"); sg.addColorStop(cl(bt + 0.02), a(0.85)); sg.addColorStop(cl(bb), a(1)); sg.addColorStop(1, a(1));
-  }
+  for (const [at, a] of scrimStops(L, o.position, scrim)) sg.addColorStop(Math.min(1, Math.max(0, at)), `rgba(0,0,0,${a})`);
   x.fillStyle = sg;
   x.fillRect(0, 0, W, H);
-  // spectrum (same boxes as Spectrum.tsx)
-  const left = portrait ? W * 0.08 : W * 0.12;
-  const bw = W * 0.76;
-  const base = H * (pos === "middle" ? 0.5 : portrait ? 0.66 : 0.8);
-  const maxBar = H * (portrait ? 0.085 : 0.13);
+  drawSpectrum(x, W, H, L, look.spectrumStyle, levels, colors);
+  if (o.captions) drawCaption(x, W, H, L, look, o.accent, o.words, t, scrim >= 0.7);
+}
+function drawSpectrum(x, W, H, L, style, levels, colors) {
   const half = levels.slice().reverse().concat(levels);
-  const slot = bw / half.length, w = Math.max(2, slot * 0.62);
-  const grad = x.createLinearGradient(left, 0, left + bw, 0);
-  grad.addColorStop(0, "#ff4fd8"); grad.addColorStop(0.5, "#7cf7ff"); grad.addColorStop(1, "#ff4fd8");
+  const maxBar = L.maxBar * H;
+  const amp = (v) => Math.pow(v, 1.4);
   x.save();
   x.shadowColor = "rgba(0,0,0,0.85)";
-  x.shadowBlur = 4;
-  x.fillStyle = grad;
+  x.shadowBlur = Math.max(3, W / 120);
+  if (style === "circle") {
+    const cx = L.cx * W, cy = L.cy * H, r = L.radius * H, len = maxBar * 0.9;
+    const w = Math.max(1.5, Math.min(((2 * Math.PI * r) / half.length) * 0.55, maxBar * 0.12));
+    const g = x.createLinearGradient(cx - r, cy - r, cx + r, cy + r);
+    g.addColorStop(0, colors.from);
+    g.addColorStop(1, colors.to);
+    x.strokeStyle = g;
+    x.lineCap = "round";
+    x.globalAlpha = 0.7;
+    x.lineWidth = Math.max(1.5, w * 0.5);
+    x.beginPath();
+    x.arc(cx, cy, r - w, 0, Math.PI * 2);
+    x.stroke();
+    x.globalAlpha = 1;
+    x.lineWidth = w;
+    half.forEach((v, i) => {
+      const a = (i / half.length) * Math.PI * 2 - Math.PI / 2;
+      const l = Math.max(w * 0.6, amp(v) * len);
+      x.beginPath();
+      x.moveTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r);
+      x.lineTo(cx + Math.cos(a) * (r + l), cy + Math.sin(a) * (r + l));
+      x.stroke();
+    });
+    x.restore();
+    return;
+  }
+  const left = L.left * W, bw = L.width * W, base = L.baseline * H;
+  const slot = bw / half.length, w = Math.max(1.5, slot * 0.62);
+  const g = x.createLinearGradient(left, 0, left + bw, 0);
+  g.addColorStop(0, colors.to);
+  g.addColorStop(0.5, colors.from);
+  g.addColorStop(1, colors.to);
+  x.fillStyle = g;
+  const h1 = (v) => Math.max(w, amp(v) * maxBar * 1.5);
+  if (style === "wave") {
+    const pts = half.map((v, i) => [left + i * slot + slot / 2, base - Math.max(2, amp(v) * maxBar * 1.2)]);
+    const low = half.map((v, i) => [left + i * slot + slot / 2, base + Math.max(2, amp(v) * maxBar * 0.6)]).reverse();
+    x.beginPath();
+    x.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length - 1; i++) x.quadraticCurveTo(pts[i][0], pts[i][1], (pts[i][0] + pts[i + 1][0]) / 2, (pts[i][1] + pts[i + 1][1]) / 2);
+    x.lineTo(low[0][0], low[0][1]);
+    for (let i = 1; i < low.length - 1; i++) x.quadraticCurveTo(low[i][0], low[i][1], (low[i][0] + low[i + 1][0]) / 2, (low[i][1] + low[i + 1][1]) / 2);
+    x.closePath();
+    x.globalAlpha = 0.85;
+    x.fill();
+    x.globalAlpha = 0.55;
+    x.strokeStyle = "#fff";
+    x.lineWidth = Math.max(1, maxBar * 0.012);
+    x.stroke();
+    x.restore();
+    return;
+  }
   half.forEach((v, i) => {
-    const h = Math.max(w, Math.pow(v, 1.4) * maxBar * 1.5);
+    const h = h1(v);
     const bx = left + i * slot + (slot - w) / 2;
-    if (style === "dots") for (let k = 0; k < Math.max(1, Math.round(h / (w * 1.45))); k++) { x.beginPath(); x.arc(bx + w / 2, base - w / 2 - k * w * 1.45, w / 2, 0, Math.PI * 2); x.fill(); }
-    else {
-      x.fillRect(bx, base - h, w, h);
-      if (style === "mirror") { x.globalAlpha = 0.3; x.fillRect(bx, base + w * 0.6, w, h * 0.4); x.globalAlpha = 1; }
+    if (style === "dots") {
+      for (let k = 0; k < Math.max(1, Math.round(h / (w * 1.45))); k++) (x.beginPath(), x.arc(bx + w / 2, base - w / 2 - k * w * 1.45, w / 2, 0, Math.PI * 2), x.fill());
+      return;
+    }
+    x.beginPath();
+    x.roundRect(bx, base - h, w, h, w / 2);
+    x.fill();
+    if (style === "mirror") {
+      x.globalAlpha = 0.3;
+      x.beginPath();
+      x.roundRect(bx, base + w * 0.6, w, Math.max(w, amp(v) * maxBar * 0.6), w / 2);
+      x.fill();
+      x.globalAlpha = 1;
     }
   });
   x.restore();
-  // captions
-  const fs = portrait ? W * 0.062 : H * 0.05;
-  const cy = H * (pos === "middle" ? (portrait ? 0.555 : 0.59) : portrait ? 0.69 : 0.845) + fs;
-  const words = subject().hi.split(/\s+/).concat(["बोलो"]);
+}
+/** Same rules as Captions.tsx: capWords per page, centred lines inside the side margins, active word in the accent. */
+function drawCaption(x, W, H, L, look, accent, all, t, strong) {
+  const fs = L.capFont * H;
+  const per = L.capWords;
+  const pages = Math.ceil(all.length / per);
+  const step = 0.6;
+  const k = Math.floor(t / step) % (pages * per);
+  const page = Math.floor(k / per);
+  const words = all.slice(page * per, page * per + per);
+  const active = k % per;
+  x.save();
   x.font = `800 ${fs}px "Noto Sans Devanagari", system-ui, sans-serif`;
-  x.textAlign = "center";
-  const text = words.join("  ");
-  if (scrim >= 0.7) { const tw = x.measureText(text).width; x.fillStyle = "rgba(0,0,0,0.42)"; x.beginPath(); x.roundRect(W / 2 - tw / 2 - fs * 0.6, cy - fs * 1.1, tw + fs * 1.2, fs * 1.6, fs * 0.4); x.fill(); }
+  const gap = fs * 0.28;
+  const maxW = W * (1 - L.capLeft - L.capRight);
+  const lines = [[]];
+  let lw = 0;
+  words.forEach((wd, i) => {
+    const ww = x.measureText(wd).width;
+    if (lines.at(-1).length && lw + gap + ww > maxW) (lines.push([]), (lw = 0));
+    lw += (lines.at(-1).length ? gap : 0) + ww;
+    lines.at(-1).push({ wd, i, ww });
+  });
+  const lh = fs * 1.25;
+  const blockH = lines.length * lh;
+  const top = look.captionPlacement === "above" ? (L.capTop + L.capHeight) * H - blockH : L.capTop * H;
+  const cx = W * L.capLeft + maxW / 2;
+  const widths = lines.map((ln) => ln.reduce((s, w, j) => s + w.ww + (j ? gap : 0), 0));
+  if (strong || look.captionStyle === "boxed") {
+    const bw = Math.max(...widths) + fs * 0.5;
+    x.fillStyle = "rgba(0,0,0,0.42)";
+    x.beginPath();
+    x.roundRect(cx - bw / 2, top - fs * 0.12, bw, blockH + fs * 0.24, fs * 0.4);
+    x.fill();
+  }
+  x.lineJoin = "round";
   x.lineWidth = Math.max(2, fs / 7);
   x.strokeStyle = "rgba(0,0,0,0.9)";
-  x.strokeText(text, W / 2, cy);
-  const active = Math.floor(t * 1.5) % words.length;
-  let cx = W / 2 - x.measureText(text).width / 2;
-  x.textAlign = "left";
-  words.forEach((wd, i) => { x.fillStyle = i === active ? "#7cf7ff" : "#fff"; x.fillText(wd, cx, cy); cx += x.measureText(wd + "  ").width; });
+  x.textBaseline = "middle";
+  lines.forEach((ln, li) => {
+    let px = cx - widths[li] / 2;
+    const py = top + li * lh + lh / 2;
+    ln.forEach(({ wd, i, ww }) => {
+      const on = i === active && look.captionStyle !== "plain";
+      const s = on ? (look.captionStyle === "pop" ? 1.2 : 1.08) : 1;
+      x.save();
+      x.translate(px + ww / 2, py);
+      x.scale(s, s);
+      x.strokeText(wd, -ww / 2, 0);
+      x.fillStyle = on ? accent : look.captionStyle === "plain" || i < active ? "#fff" : "rgba(255,255,255,0.78)";
+      x.fillText(wd, -ww / 2, 0);
+      x.restore();
+      px += ww + gap;
+    });
+  });
+  x.restore();
 }
 
 // ---------- step 4: YouTube details ----------
@@ -658,8 +884,16 @@ function checks() {
     [longTag || tagsLen > 500 || state.tags.length > 60 ? "bad" : "ok", state.tags.length > 60 ? `Tags ${state.tags.length}/60 max` : longTag ? `Tag 60 characters se lamba: "${longTag.slice(0, 20)}…"` : state.tags.length ? `Tags ${tagsLen}/500 characters` : "Tags: AI banayega"],
     [state.images.thumbnail ? "ok" : "warn", state.images.thumbnail ? "Thumbnail: tumhari image" : "Thumbnail: workflow banayega"],
     [state.images.poster ? "ok" : "warn", state.images.poster ? "Poster: tumhari image" : "Poster: workflow banayega (Commons painting)"],
+    overlayCheck(),
     ...(own !== "myself" ? [["warn", own === "other" ? "Kisi aur ka content: sirf video banegi, upload band" : "Source ka credit aur license description me rakho"]] : []),
   ];
+}
+function overlayCheck() {
+  const l = lookRequest();
+  const bad = [l.spectrumColors?.from, l.spectrumColors?.to, l.captionColor].some((c) => c !== undefined && !HEXRE.test(c));
+  if (bad) return ["bad", "Step 3: custom rang #rrggbb hona chahiye"];
+  const name = (id) => $(id).querySelector("button.on")?.textContent;
+  return ["ok", `Overlay: ${name("style")} · ${name("position")} · ${l.spectrumSize.toUpperCase()}${captionsOn() ? ` · caption ${name("capStyle")} ${l.captionSize.toUpperCase()}` : " · bina caption"}`];
 }
 function refreshChecks() {
   const list = checks();
@@ -699,21 +933,6 @@ function refreshPublish() {
 }
 $("upload").onchange = refreshPublish;
 
-const STAGES = [
-  ["render", "Video render", () => `${dims(ratio()).pw} x ${dims(ratio()).ph}, poster + spectrum + caption`],
-  ["upload", "YouTube upload", () => "Resumable upload, retry on fail"],
-  ["thumb", "Thumbnail set", () => "Tumhari image ya auto"],
-  ["schedule", "Schedule", () => "Time lock hota hai"],
-  ["live", "Live", () => "Link yahan aayega"],
-];
-function timeline(st) {
-  $("timeline").innerHTML = STAGES.map(([k, label, def]) => {
-    const [cls, html] = st[k] || ["", esc(def())];
-    const mark = { done: "OK", run: "...", fail: "!" }[cls] || "";
-    return `<div class="tl ${cls}"><div class="dot">${mark}</div><div><div class="t">${label}</div><div class="d">${html}</div></div></div>`;
-  }).join("");
-}
-
 $("go").onclick = async () => {
   const msg = $("goMsg");
   msg.className = "msg";
@@ -750,9 +969,8 @@ $("go").onclick = async () => {
       ...(title ? { title } : {}),
       ...(desc ? { description: desc } : {}),
       ...(state.tags.length ? { tags: state.tags } : {}),
-      spectrumStyle: seg("style"),
-      spectrumPosition: seg("position"),
-      captions: want !== "audio",
+      ...lookRequest(),
+      captions: captionsOn(),
       privacy: seg("privacy"),
       autoContrast: state.autoContrast,
       aiDisclosure: aiOn(),
@@ -782,14 +1000,15 @@ $("go").onclick = async () => {
 function finalStages(res, upload) {
   const j = res.jobs?.[0] || {};
   const runA = safeLink(res.run, "run ka log");
-  const st = {};
   if (res.status === "failed" || j.state === "failed") {
-    st.render = ["fail", `${esc(j.error || "Fail hua")}: ${runA}`];
+    const at = ["audio", "captions", "artwork", "render", "upload", "thumbnail"].includes(live.phase) ? live.phase : "render";
+    const st = runningStages(at, "");
+    st[at] = ["fail", `${esc(j.error || "Fail hua")}: ${runA}`];
     return st;
   }
+  const st = runningStages("render", "");
   st.render = ["done", "Video ban gayi"];
   if (!upload) {
-    st.upload = ["", "Upload band tha"];
     st.live = ["done", `${safeLink(res.run, "Artifacts → spectrum-renders")} (video, poster, thumbnail, details)`];
     return st;
   }
@@ -798,18 +1017,98 @@ function finalStages(res, upload) {
   if (res.status === "deferred") {
     const again = `YouTube quota khatam: ${esc(j.deferredUntil || "")} (UTC) ke baad ${runA} me Re-run karo`;
     st.upload = onYt ? ["done", "Upload ho gaya"] : ["fail", again];
-    st.thumb = onYt ? ["fail", again] : ["", "Upload ke baad"];
+    st.thumbnail = onYt ? ["fail", again] : ["", "Upload ke baad"];
     return st;
   }
   st.upload = ["done", "Upload ho gaya"];
-  st.thumb = j.thumbnailSet ? ["done", "Lag gaya"] : ["fail", "Thumbnail nahi laga (channel verified hona chahiye)"];
+  st.thumbnail = j.thumbnailSet ? ["done", "Lag gaya"] : ["fail", "Thumbnail nahi laga (channel verified hona chahiye)"];
   const later = j.publishAt && Date.parse(j.publishAt) > Date.now();
-  st.schedule = j.publishAt ? ["done", ist(j.publishAt)] : ["", "Abhi publish"];
   st.live = j.youtubeUrl
     ? ["done", safeLink(j.youtubeUrl)]
     : later
-      ? ["run", `${ist(j.publishAt)} pe live hoga · ${safeLink("https://studio.youtube.com/", "YouTube Studio")}`]
+      ? ["done", `Scheduled: ${ist(j.publishAt)} pe live hoga · ${safeLink("https://studio.youtube.com/", "YouTube Studio")}`]
       : ["done", `Link public branch pe nahi rakha: ${safeLink("https://studio.youtube.com/", "YouTube Studio me dekho")}`];
+  return st;
+}
+
+/** Live progress: GitHub run + job steps (setup) and requests/<id>/progress.json (pipeline phases) → one bar + timeline. */
+const PHASES = [
+  ["queue", "Queue", () => "GitHub runner ka wait", 2],
+  ["setup", "Setup", () => "Node, ffmpeg, Whisper install", 12],
+  ["audio", "MP3 (OVD)", () => "Source se audio nikalna", 8],
+  ["captions", "Lyrics captions", () => (captionsOn() ? "Whisper word timing" : "Band hai"), 15],
+  ["artwork", "Poster + thumbnail", () => (state.images.poster || state.images.thumbnail ? "Tumhari image fit + compress" : "Commons painting / auto"), 5],
+  ["render", "Video render", () => `${dims(ratio()).pw} x ${dims(ratio()).ph}, poster + spectrum + caption`, 45],
+  ["upload", "YouTube upload", () => "Resumable upload, retry on fail", 10],
+  ["thumbnail", "Thumbnail set", () => "Tumhari image ya auto", 1],
+  ["live", "Live / schedule", () => "Link yahan aayega", 2],
+];
+const PHASE_KEYS = PHASES.map(([k]) => k);
+function timeline(st, upload = $("upload").checked) {
+  $("timeline").innerHTML = PHASES.map(([k, label, def]) => {
+    const off = !upload && (k === "upload" || k === "thumbnail");
+    const [cls, html] = st[k] || (off ? ["skip", "Upload band hai (sirf render)"] : ["", esc(def())]);
+    const mark = { done: "OK", run: "", fail: "!", skip: "–" }[cls] || "";
+    return `<div class="tl ${cls}"${cls === "run" ? ' aria-current="step"' : ""}><div class="dot">${mark}</div><div><div class="t">${label}</div><div class="d">${html}</div></div></div>`;
+  }).join("");
+}
+const mmss = (ms) => {
+  const s = Math.max(0, Math.round(ms / 1000));
+  return s >= 3600 ? `${Math.floor(s / 3600)}:${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+};
+/** Overall % from the current phase and its own %, weighted by how long each phase usually takes. */
+function overall(phase, pct, upload) {
+  const w = PHASES.map(([k, , , wt]) => (!upload && (k === "upload" || k === "thumbnail") ? 0 : wt));
+  const total = w.reduce((a, b) => a + b, 0);
+  const i = PHASE_KEYS.indexOf(phase);
+  const before = w.slice(0, Math.max(0, i)).reduce((a, b) => a + b, 0);
+  return Math.min(100, ((before + (w[i] || 0) * ((pct ?? 0) / 100)) / total) * 100);
+}
+const live = { since: 0, phase: "", phaseAt: 0, pct: 0, label: "", timer: 0 };
+function showProgress(phase, pct, label, upload, cls = "") {
+  const box = $("progress");
+  box.classList.remove("hidden");
+  box.className = `progress ${cls}`;
+  if (phase !== live.phase) (live.phase = phase), (live.phaseAt = Date.now());
+  live.pct = pct;
+  live.label = label;
+  const all = cls === "done" ? 100 : overall(phase, pct, upload);
+  box.querySelector(".bar i").style.width = `${all.toFixed(1)}%`;
+  box.querySelector(".bar").setAttribute("aria-valuenow", String(Math.round(all)));
+  $("pPct").textContent = `${Math.round(all)}%`;
+  $("pPhase").textContent = label;
+  tickElapsed();
+}
+function tickElapsed() {
+  if (!live.since) return;
+  const el = Date.now() - live.since;
+  let eta = "";
+  if (live.phase === "render" && live.pct >= 5 && live.pct < 100) eta = ` · render ~${mmss(((Date.now() - live.phaseAt) / live.pct) * (100 - live.pct))} baaki`;
+  $("pElapsed").textContent = `${$("progress").classList.contains("done") || $("progress").classList.contains("fail") ? "Kul samay" : "Chal raha hai"} ${mmss(el)}${eta}`;
+}
+function progressDetail(p) {
+  if (!p) return "";
+  if (p.phase === "render") return p.detail ? `${p.pct ?? 0}% · ${esc(p.detail)}` : `${p.pct ?? 0}%`;
+  if (p.phase === "upload") return `${p.pct ?? 0}% upload hua`;
+  return p.pct !== undefined ? `${p.pct}%${p.detail ? ` · ${esc(p.detail)}` : ""}` : esc(p.detail || "Chal raha hai…");
+}
+async function getProgress(id) {
+  try {
+    const f = await gh(`/repos/${OWNER}/${REPO}/contents/requests/${id}/progress.json?ref=${BRANCH}&t=${Date.now()}`);
+    return JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(f.content.replace(/\n/g, "")), (c) => c.charCodeAt(0))));
+  } catch (e) {
+    if (e.status === 404) return null;
+    throw e;
+  }
+}
+/** Stage map while running: everything before `phase` done, `phase` running with `html`. */
+function runningStages(phase, html) {
+  const st = {};
+  for (const k of PHASE_KEYS) {
+    if (k === phase) break;
+    st[k] = ["done", k === "captions" && !captionsOn() ? "Band tha" : "Ho gaya"];
+  }
+  st[phase] = ["run", html];
   return st;
 }
 
@@ -817,31 +1116,68 @@ async function track(id, since, upload) {
   $("timeline").dataset.live = "1";
   state.busy = true;
   refreshChecks();
+  live.since = Date.parse(since) + 60_000;
+  clearInterval(live.timer);
+  live.timer = setInterval(tickElapsed, 1000);
   let run = null;
   let misses = 0;
-  for (;;) {
+  let tick = 0;
+  let res = null;
+  for (;; tick++) {
     try {
-      const runs = await gh(`/repos/${OWNER}/${REPO}/actions/workflows/repurpose.yml/runs?event=workflow_dispatch&created=>=${since}&per_page=30`);
-      run = runs.workflow_runs.find((r) => r.display_title.includes(`studio:${id}`)) || run;
-      if (run) $("runLink").innerHTML = `Workflow: ${safeLink(run.html_url, "run dekho")}`;
-      const res = await getResult(id);
+      if (!run || run.status !== "completed") {
+        const runs = await gh(`/repos/${OWNER}/${REPO}/actions/workflows/repurpose.yml/runs?event=workflow_dispatch&created=>=${since}&per_page=30`);
+        run = runs.workflow_runs.find((r) => r.display_title.includes(`studio:${id}`)) || run;
+      }
+      if (run) {
+        $("runLink").innerHTML = `Workflow: ${safeLink(run.html_url, "run ka live log")}`;
+        live.since = Date.parse(run.run_started_at || run.created_at) || live.since;
+      }
+      if (!run || run.status === "completed" || tick % 4 === 0) res = await getResult(id);
       const final = res && res.status !== "running";
-      // The run ended without writing a final result (e.g. it failed before the report step).
-      if (!final && run?.status === "completed" && ++misses >= 2) {
-        timeline({ render: ["fail", `Run ${esc(run.conclusion || "fail")} hua, result nahi aaya: ${safeLink(run.html_url, "log dekho")}`] });
-        break;
-      }
       if (final) {
-        timeline(finalStages(res, upload));
+        const st = finalStages(res, upload);
+        timeline(st, upload);
+        const failed = Object.values(st).some(([c]) => c === "fail");
+        showProgress("live", 100, failed ? "Ruk gaya: neeche dekho" : upload ? "Ho gaya" : "Video ban gayi", upload, failed ? "fail" : "done");
         break;
       }
-      timeline(res?.status === "running" ? { render: ["run", "Chal raha hai (~10–20 min): MP3 → captions → render"] } : {});
+      // The run ended without writing a final result (e.g. it failed before the report step).
+      if (run?.status === "completed" && ++misses >= 2) {
+        timeline({ [live.phase && PHASE_KEYS.includes(live.phase) ? live.phase : "setup"]: ["fail", `Run ${esc(run.conclusion || "fail")} hua, result nahi aaya: ${safeLink(run.html_url, "log dekho")}`] }, upload);
+        showProgress(live.phase || "setup", live.pct, `Run ${run.conclusion || "fail"} hua`, upload, "fail");
+        break;
+      }
+      if (!run || run.status === "queued" || run.status === "waiting" || run.status === "pending") {
+        const why = run?.status === "waiting" || run?.status === "pending" ? "Is channel ka pichla run khatam hone ka wait" : "GitHub runner milne ka wait";
+        timeline(runningStages("queue", why), upload);
+        showProgress("queue", 50, run ? "Queue me" : "Workflow start ho raha hai…", upload);
+      } else {
+        const p = await getProgress(id);
+        if (p && PHASE_KEYS.includes(p.phase)) {
+          const phase = p.phase === "done" ? "live" : p.phase;
+          timeline(runningStages(phase, progressDetail(p)), upload);
+          showProgress(phase, p.pct ?? 0, `${PHASES.find(([k]) => k === phase)[1]}${p.pct !== undefined ? ` ${p.pct}%` : ""}`, upload);
+        } else {
+          const jobs = await gh(`/repos/${OWNER}/${REPO}/actions/runs/${run.id}/jobs`);
+          const steps = jobs.jobs?.[0]?.steps || [];
+          const pipe = steps.findIndex((s) => s.name === "Run pipeline");
+          const doneN = steps.filter((s, i) => (pipe < 0 || i < pipe) && s.status === "completed").length;
+          const cur = steps.find((s) => s.status === "in_progress");
+          const pct = pipe > 0 ? (doneN / pipe) * 100 : 0;
+          const inPipe = cur?.name === "Run pipeline";
+          timeline(runningStages(inPipe ? "audio" : "setup", esc(inPipe ? "Shuru ho raha hai…" : cur ? `Step: ${cur.name}` : "Runner tayyar ho raha hai")), upload);
+          showProgress(inPipe ? "audio" : "setup", inPipe ? 0 : pct, inPipe ? "MP3 (OVD)" : `Setup ${Math.round(pct)}%`, upload);
+        }
+      }
       $("goMsg").textContent = "";
     } catch (e) {
       $("goMsg").textContent = `Status check: ${e.message} (dobara try karega)`;
     }
-    await new Promise((r) => setTimeout(r, 15_000));
+    await new Promise((r) => setTimeout(r, document.hidden ? 15_000 : 5_000));
   }
+  clearInterval(live.timer);
+  tickElapsed();
   store.set("last", null);
   state.busy = false;
   refreshChecks();

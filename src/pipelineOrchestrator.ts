@@ -7,7 +7,9 @@ import { PermanentError, sleep, withRetry } from "./lib/retry.js";
 import { nextSlot, parseInterval, toUtcIso } from "./lib/time.js";
 import { ImageGenerator } from "./imageGenerator.js";
 import { LIMITS, MetadataGenerator, clampBytes, normalizeTags } from "./metadataGenerator.js";
-import { fitUserPoster, fitUserThumbnail, measureContrast } from "./studio.js";
+import { fitUserPoster, fitUserThumbnail, measureContrast, posterPalette } from "./studio.js";
+import { barCountFor } from "./remotion/layout.js";
+import { reportProgress } from "./progress.js";
 
 import { CaptionGenerator } from "./captions.js";
 import { OvdClient } from "./ovdClient.js";
@@ -232,6 +234,7 @@ export class PipelineOrchestrator {
           });
         }
       }
+      if (DONE.includes(job.state) || (job.state === "rendered" && !job.options.upload)) reportProgress("done");
       if (DONE.includes(job.state)) this.cleanup(job);
       return job;
     } finally {
@@ -248,6 +251,7 @@ export class PipelineOrchestrator {
     const dir = this.workDir(job);
     switch (job.state) {
       case "pending": {
+        reportProgress("audio", 0, "MP3 from OVD");
         const ref = parseYouTubeUrl(job.sourceUrl);
         const videoId = ref.kind === "video" ? ref.videoId : job.id;
         const audioPath = path.join(dir, "audio.mp3");
@@ -282,9 +286,11 @@ export class PipelineOrchestrator {
         job = this.store.update(job.id, { metadata });
         const captionsPath = path.join(dir, "captions.json");
         if (this.cfg.CAPTIONS && studio?.captions !== false && job.assets.audioPath && !fileOk(captionsPath, 2)) {
+          reportProgress("captions", undefined, "Whisper word timing");
           const segments = await this.captions.generate(job.assets.audioPath, captionsPath, source);
           if (segments) job = this.store.update(job.id, { assets: { ...job.assets, captionsPath } });
         }
+        reportProgress("artwork");
         const posterPath = path.join(dir, "poster.jpg");
         const thumbnailBasePath = path.join(dir, "thumbnail-base.jpg");
         const thumbnailPath = path.join(dir, "thumbnail.jpg");
@@ -319,16 +325,41 @@ export class PipelineOrchestrator {
         const videoPath = path.join(dir, "video.mp4");
         if (!fileOk(videoPath, 10_000)) {
           const studio = job.options.studio;
-          const spectrumPosition = studio?.spectrumPosition ?? "bottom";
-          const contrast = await measureContrast(posterPath!, job.ratio, spectrumPosition);
+          const captions = studio?.captions !== false && fileOk(job.assets.captionsPath, 2) ? (JSON.parse(fs.readFileSync(job.assets.captionsPath!, "utf8")) as CaptionSegment[]) : undefined;
+          const look = {
+            spectrumStyle: studio?.spectrumStyle ?? "mirror",
+            spectrumPosition: studio?.spectrumPosition ?? "bottom",
+            spectrumSize: studio?.spectrumSize,
+            captionStyle: studio?.captionStyle,
+            captionSize: studio?.captionSize,
+            captionPlacement: studio?.captionPlacement,
+          } as const;
+          const contrast = await measureContrast(posterPath!, {
+            ratio: job.ratio,
+            position: look.spectrumPosition,
+            style: look.spectrumStyle,
+            size: look.spectrumSize,
+            captions: !!captions?.length,
+            captionSize: look.captionSize,
+            captionPlacement: look.captionPlacement,
+          });
           log.info(contrast, "overlay contrast");
+          // Studio runs: colours from the user's pick, else from the poster; other runs keep the classic cyan/pink.
+          const colors = studio ? studio.spectrumColors ?? (await posterPalette(posterPath!)) : undefined;
+          reportProgress("render", 0);
           await renderVideo({
-            style: { spectrumStyle: studio?.spectrumStyle ?? "mirror", spectrumPosition, scrim: studio?.autoContrast === false ? 0.15 : contrast.scrim },
+            style: {
+              ...look,
+              ...(colors ? { accentFrom: colors.from, accentTo: colors.to } : {}),
+              ...(studio?.captionColor ? { captionColor: studio.captionColor } : {}),
+              ...(studio?.spectrumDensity ? { barCount: barCountFor(job.ratio, studio.spectrumDensity) } : {}),
+              scrim: studio?.autoContrast === false ? 0.15 : contrast.scrim,
+            },
             jobId: job.id,
             ratio: job.ratio,
             audioPath,
             posterPath,
-            captions: studio?.captions !== false && fileOk(job.assets.captionsPath, 2) ? (JSON.parse(fs.readFileSync(job.assets.captionsPath!, "utf8")) as CaptionSegment[]) : undefined,
+            captions,
             outPath: videoPath,
             concurrency: this.cfg.REMOTION_CONCURRENCY,
             crf: this.cfg.REMOTION_CRF,
@@ -347,6 +378,7 @@ export class PipelineOrchestrator {
           }
           return this.store.setState(job.id, "pending", { youtubeVideoId: undefined });
         }
+        reportProgress("upload", 0);
         const r = await this.yt().upload({
           videoPath: job.assets.videoPath,
           metadata: job.metadata,
@@ -364,6 +396,7 @@ export class PipelineOrchestrator {
       }
       case "uploaded": {
         if (!job.youtubeVideoId) throw new PermanentError("missing youtubeVideoId");
+        reportProgress("thumbnail");
         if (!job.thumbnailSet && fileOk(job.assets.thumbnailPath)) {
           try {
             await this.yt().setThumbnail(job.youtubeVideoId, job.assets.thumbnailPath);

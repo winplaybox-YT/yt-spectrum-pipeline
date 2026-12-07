@@ -151,8 +151,21 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
 .overlay { display: flex; flex-wrap: wrap; gap: 32px; }
 .controls { flex: 1 1 300px; min-width: 0; gap: 22px; border-radius: 16px; align-self: flex-start; }
 .tiles { flex: 3 1 620px; min-width: 0; display: flex; gap: 20px; flex-wrap: wrap; justify-content: center; }
-.tile { display: flex; flex-direction: column; gap: 10px; align-items: center; }
-.tile canvas { display: block; border-radius: 14px; background: #05060a; }
+.tile { display: flex; flex-direction: column; gap: 10px; align-items: center; min-width: 0; }
+.group-title { font: 700 15px "Space Grotesk", sans-serif; color: var(--text); letter-spacing: 0.02em; }
+.group-title.sep { border-top: 1px solid var(--line); padding-top: 18px; }
+.row2.tight { gap: 12px; }
+.row2.tight > .field { flex: 1 1 140px; }
+.capopts { display: flex; flex-direction: column; gap: 22px; }
+.capopts.off { opacity: 0.45; pointer-events: none; }
+.swatches { display: flex; gap: 8px; flex-wrap: wrap; }
+.swatches button { min-height: 40px; display: inline-flex; align-items: center; gap: 8px; padding: 0 12px 0 8px; border-radius: 8px; border: 1px solid var(--line2); background: var(--bg); color: var(--text); font: 600 13px Inter, sans-serif; }
+.swatches button i { width: 22px; height: 22px; border-radius: 6px; flex: none; border: 1px solid rgba(255,255,255,0.18); }
+.swatches button.on { border-color: var(--amber); background: var(--amber-bg); color: var(--amber); }
+.custom { display: flex; gap: 14px; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
+.custom label { display: inline-flex; align-items: center; gap: 8px; }
+.custom input[type="color"] { width: 44px; height: 36px; padding: 0; border: 1px solid var(--line2); border-radius: 8px; background: var(--bg); cursor: pointer; }
+.tile canvas { display: block; border-radius: 14px; background: #05060a; max-width: 100%; height: auto; }
 .tile .name { font-size: 13px; font-weight: 600; }
 .tile .note { font-size: 12px; color: var(--muted); text-align: center; max-width: 240px; }
 .tile.own .name { color: var(--amber); }
@@ -180,10 +193,21 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
 /* step 5 */
 .warnbox { background: #2b1f05; border: 1px solid #6b4b0a; border-radius: 12px; padding: 16px 18px; font-size: 13px; line-height: 1.6; color: #f6d58a; }
 .warnbox:empty { display: none; }
+.progress { display: flex; flex-direction: column; gap: 8px; margin-bottom: 18px; }
+.progress .meta { display: flex; justify-content: space-between; gap: 12px; font-size: 14px; font-weight: 600; }
+.progress .meta #pPct { color: var(--amber); font-variant-numeric: tabular-nums; }
+.progress .bar { height: 10px; border-radius: 999px; background: var(--line); overflow: hidden; }
+.progress .bar i { display: block; height: 100%; width: 0; border-radius: inherit; background: linear-gradient(90deg, var(--amber), #ffd36b); transition: width 0.6s ease; }
+.progress.done .bar i { background: var(--teal); } .progress.done #pPct { color: var(--teal); }
+.progress.fail .bar i { background: var(--red); } .progress.fail #pPct { color: var(--red); }
+#pElapsed { font-variant-numeric: tabular-nums; }
 .timeline { display: flex; flex-direction: column; }
 .tl { display: flex; gap: 14px; align-items: flex-start; padding-bottom: 18px; }
 .tl .dot { flex: none; width: 24px; height: 24px; border-radius: 50%; background: var(--line2); color: var(--bg); font-size: 11px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
 .tl.done .dot { background: var(--teal); } .tl.run .dot { background: var(--amber); } .tl.fail .dot { background: var(--red); }
+.tl.run .dot { animation: pulse 1.2s ease-in-out infinite; } .tl.skip { opacity: 0.5; }
+@keyframes pulse { 50% { box-shadow: 0 0 0 6px rgba(255, 176, 32, 0.25); } }
+@media (prefers-reduced-motion: reduce) { .tl.run .dot { animation: none; } .progress .bar i { transition: none; } }
 .tl .t { font-size: 15px; font-weight: 600; }
 .tl .d { font-size: 13px; color: var(--muted); margin-top: 2px; overflow-wrap: anywhere; }
 .card.status { gap: 0; }
