@@ -8,6 +8,7 @@ import { startServer } from "./server.js";
 import { authorizeInteractive } from "./youtubePublisher.js";
 import { YouTubeSource, parseYouTubeUrl } from "./youtubeSource.js";
 import { toUtcIso } from "./lib/time.js";
+import { loadStudioRequest } from "./studio.js";
 
 const HELP = `yt-spectrum-pipeline
 
@@ -22,6 +23,8 @@ const HELP = `yt-spectrum-pipeline
       --no-upload                stop after rendering (review the mp4/thumbnail first)
       --audio-file x.mp3         use a local mp3 instead of OVD (testing)
       --title "..."              source title for --audio-file runs without OVD/YouTube keys
+      --studio dir               Song to Short Studio request folder (request.json + optional poster/thumbnail image)
+      --schedule auto            next free daily slot (08:00 / 13:00 / 19:30 in --tz, after the latest scheduled video)
   list <channel-url>  Preview what a channel expands to (no jobs created)
   status [jobId]      Show jobs
   retry <jobId>       Re-run a failed job from its failed stage
@@ -44,6 +47,7 @@ async function main() {
       "no-upload": { type: "boolean" },
       "audio-file": { type: "string" },
       title: { type: "string" },
+      studio: { type: "string" },
       help: { type: "boolean", short: "h" },
     },
   });
@@ -71,6 +75,11 @@ async function main() {
         audioFile: values["audio-file"] ? path.resolve(values["audio-file"]) : undefined,
         title: values.title,
       };
+      if (values.studio) {
+        const st = loadStudioRequest(path.resolve(values.studio));
+        req = { ...req, urls: [st.url], ratio: (values.ratio as EnqueueRequest["ratio"]) ?? st.ratio, studio: { options: st.options, posterFile: st.posterFile, thumbnailFile: st.thumbnailFile } };
+        logger.info({ request: st.options.request, poster: st.posterFile ? "user" : "generated", thumbnail: st.thumbnailFile ? "user" : "generated" }, "studio request");
+      }
       if (!req.urls.length) throw new Error("run: give at least one URL (or --batch)");
       const orch = new PipelineOrchestrator(cfg, logger);
       const jobs = await orch.enqueue(req);

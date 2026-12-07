@@ -22,6 +22,17 @@ Secrets are winplaybox-YT org secrets shared with this repo (names tracked in [e
 
 Render-only runs (Upload = Nahi) attach the video, poster, thumbnail, captions and metadata as the `spectrum-renders` artifact for 7 days. Upload runs keep the job records per channel on the `spectrum-state` branch (in-flight renders in the Actions cache), so re-running a channel URL continues with the next videos and never uploads twice, even after the cache is evicted.
 
+## Song to Short Studio (web page)
+
+[Studio page](https://winplaybox-yt.github.io/yt-spectrum-pipeline/) (GitHub Pages, served from `docs/`): paste a video/Shorts URL, copy the ready-made image prompts (poster without text, thumbnail with overlay text), optionally upload your own poster and/or thumbnail, pick the spectrum style/position, edit title/description/tags, then publish now, at a time, or in the next free slot (`--schedule auto`).
+
+- Login is a fine-grained GitHub token (this repo only: Contents + Actions read/write), kept in the browser's `localStorage`.
+- The page writes `requests/<id>/request.json` (+ `poster.*` / `thumbnail.*`) to the `spectrum-uploads` branch and dispatches `repurpose.yml` with `studio=<id>`; the run writes `requests/<id>/result.json`, which the page polls.
+- Uploaded images win; whatever is missing is generated as usual. Posters are fitted to the video size (blurred fill when the ratio differs), thumbnails to the thumbnail size under 2 MB.
+- The overlay band of the poster is measured (brightness + detail) and the scrim, spectrum outline and caption plate get stronger on bright or busy images.
+- CLI equivalent: `npm run pipeline -- run --studio <folder>`.
+- `spectrum-uploads` is public like this repo: only upload images you are fine to publish.
+
 ## Pipeline
 
 | State | Stage | Module |

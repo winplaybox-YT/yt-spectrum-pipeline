@@ -1,4 +1,5 @@
 import { staticFile } from "remotion";
+import type { CaptionPlacement, CaptionStyle, Size3, SpectrumPosition, SpectrumStyle } from "./layout";
 
 export type Ratio = "16:9" | "9:16";
 
@@ -21,6 +22,16 @@ export interface SpectrumVideoProps {
   kenBurns: boolean;
   beatPulse: boolean;
   captions?: CaptionLine[];
+  spectrumStyle?: SpectrumStyle;
+  spectrumPosition?: SpectrumPosition;
+  spectrumSize?: Size3;
+  captionStyle?: CaptionStyle;
+  captionSize?: Size3;
+  captionPlacement?: CaptionPlacement;
+  /** Sung-word colour (default accentFrom). */
+  captionColor?: string;
+  /** 0..1 darkening behind the spectrum + captions, measured from the poster (bright/busy art -> stronger). */
+  scrim?: number;
   [key: string]: unknown;
 }
 

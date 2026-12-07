@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { spectrumBox, toBars } from "../src/remotion/Spectrum.js";
+import { toBars, smoothPath } from "../src/remotion/Spectrum.js";
 
 describe("spectrum", () => {
   it("buckets frequencies into bars in 0..1", () => {
@@ -8,13 +8,8 @@ describe("spectrum", () => {
     expect(Math.max(...bars)).toBeLessThanOrEqual(1);
     expect(Math.min(...bars)).toBeGreaterThanOrEqual(0);
   });
-  it("keeps 9:16 spectrum clear of the Shorts caption area and right rail", () => {
-    const b = spectrumBox("9:16", 1080, 1920);
-    expect(b.baseline + b.maxBar * 0.5).toBeLessThanOrEqual(1920 * 0.72);
-    expect(b.left + b.width).toBeLessThanOrEqual(1080 * 0.84);
-  });
-  it("keeps 16:9 spectrum above the player controls", () => {
-    const b = spectrumBox("16:9", 1920, 1080);
-    expect(b.baseline + b.maxBar * 0.5).toBeLessThanOrEqual(1080 * 0.88);
+  it("draws a smooth wave path", () => {
+    expect(smoothPath([[0, 0], [10, 5], [20, 0]])).toMatch(/^M 0\.0 0\.0 Q 10\.0 5\.0 15\.0 2\.5 L 20\.0 0\.0$/);
+    expect(smoothPath([[0, 0]])).toBe("");
   });
 });
