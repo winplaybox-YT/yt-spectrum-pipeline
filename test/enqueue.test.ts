@@ -40,10 +40,16 @@ describe("job record without its work files", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rec-"));
     const orch = new PipelineOrchestrator(loadConfig({ DATA_DIR: dir, WORK_DIR: dir } as NodeJS.ProcessEnv), logger);
     const [job] = await orch.enqueue({ urls: ["https://youtu.be/aaaaaaaaaaa"], ratio: "16:9" });
+    const o = orch as unknown as { step(j: unknown, l: unknown): Promise<{ state: string; youtubeUrl?: string; youtubeVideoId?: string }>; publisher: unknown };
+    o.publisher = { exists: async (id: string) => id === "vid123" };
     orch.store.setState(job!.id, "rendered", { youtubeVideoId: "vid123" });
-    const next = await (orch as unknown as { step(j: unknown, l: unknown): Promise<{ state: string; youtubeUrl?: string }> }).step(orch.store.get(job!.id), logger);
+    const next = await o.step(orch.store.get(job!.id), logger);
     expect(next.state).toBe("uploaded");
     expect(next.youtubeUrl).toBe("https://youtu.be/vid123");
+    orch.store.setState(job!.id, "rendered", { youtubeVideoId: "deleted" });
+    const gone = await o.step(orch.store.get(job!.id), logger);
+    expect(gone.state).toBe("pending");
+    expect(gone.youtubeVideoId).toBeUndefined();
   });
 
   it("a small local audio file still moves on from audio_ready", async () => {

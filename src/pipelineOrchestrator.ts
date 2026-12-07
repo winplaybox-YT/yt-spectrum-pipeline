@@ -264,9 +264,11 @@ export class PipelineOrchestrator {
       }
       case "rendered": {
         if (!job.metadata || !fileOk(job.assets.videoPath)) {
-          // Cache evicted: keep an upload YouTube already has, else rebuild the video.
-          if (job.youtubeVideoId) return this.store.setState(job.id, "uploaded", { youtubeUrl: `https://youtu.be/${job.youtubeVideoId}` });
-          return this.store.setState(job.id, "pending");
+          // Cache evicted: keep an upload YouTube still has, else rebuild the video.
+          if (job.youtubeVideoId && (await this.yt().exists(job.youtubeVideoId))) {
+            return this.store.setState(job.id, "uploaded", { youtubeUrl: `https://youtu.be/${job.youtubeVideoId}` });
+          }
+          return this.store.setState(job.id, "pending", { youtubeVideoId: undefined });
         }
         const r = await this.yt().upload({
           videoPath: job.assets.videoPath,

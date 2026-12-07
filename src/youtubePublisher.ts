@@ -93,11 +93,14 @@ export class YouTubePublisher {
     this.quota = new UploadQuota(cfg.DATA_DIR, cfg.MAX_UPLOADS_PER_DAY);
   }
 
+  async exists(videoId: string): Promise<boolean> {
+    return !!(await this.yt.videos.list({ part: ["id"], id: [videoId] })).data.items?.length;
+  }
+
   /** Find a video already uploaded by an earlier attempt (by stored id, else by exact title among recent uploads). */
   async findExisting(input: UploadInput): Promise<string | undefined> {
     if (input.existingVideoId) {
-      const r = await this.yt.videos.list({ part: ["id"], id: [input.existingVideoId] });
-      if (r.data.items?.length) return input.existingVideoId;
+      if (await this.exists(input.existingVideoId)) return input.existingVideoId;
     }
     const ch = await this.yt.channels.list({ part: ["contentDetails", "snippet"], mine: true });
     const me = ch.data.items?.[0];
