@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
@@ -179,12 +180,17 @@ export class YouTubePublisher {
 export async function authorizeInteractive(cfg: Config, log: Logger): Promise<string> {
   const redirect = `http://127.0.0.1:${cfg.YT_OAUTH_REDIRECT_PORT}/oauth2callback`;
   const auth = youtubeOAuthClient({ ...cfg, YT_REFRESH_TOKEN: undefined, YT_TOKEN_JSON: undefined }, redirect);
-  const url = auth.generateAuthUrl({ access_type: "offline", prompt: "consent", scope: YOUTUBE_SCOPES });
+  const state = crypto.randomBytes(16).toString("hex");
+  const url = auth.generateAuthUrl({ access_type: "offline", prompt: "consent", scope: YOUTUBE_SCOPES, state });
   log.info("Open this URL, pick the channel to upload to, and approve:");
   console.log(`\n${url}\n`);
   const code = await new Promise<string>((resolve, reject) => {
     const server = http.createServer((req, res) => {
       const u = new URL(req.url ?? "/", redirect);
+      if (u.pathname !== "/oauth2callback" || u.searchParams.get("state") !== state) {
+        res.statusCode = 400;
+        return res.end("Unexpected request");
+      }
       const c = u.searchParams.get("code");
       res.end(c ? "Authorized. You can close this tab." : `Error: ${u.searchParams.get("error") ?? "no code"}`);
       server.close();
