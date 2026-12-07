@@ -21,7 +21,7 @@ export async function jsonOrThrow<T>(res: Response, what: string): Promise<T> {
   }
   if (!res.ok) {
     const b = body as { error?: string | { message?: string; status?: string }; message?: string };
-    const msg = (typeof b?.error === "object" ? (b.error.message ?? b.error.status) : b?.error) ?? b?.message ?? text.slice(0, 200);
+    const msg = (b?.error && typeof b.error === "object" ? (b.error.message ?? b.error.status) : b?.error || undefined) ?? b?.message ?? text.slice(0, 200);
     throw new HttpError(`${what}: HTTP ${res.status} ${msg}`, res.status, text.slice(0, 500));
   }
   return body as T;
