@@ -49,6 +49,8 @@ const schema = z.object({
   // Image generation
   IMAGE_PROVIDER: z.enum(["gemini", "openai", "procedural"]).default("gemini"),
   GEMINI_IMAGE_MODEL: z.string().default("gemini-2.5-flash-image"),
+  /** When Gemini image quota (HTTP 429) is exhausted on every model, render procedural art instead of failing. */
+  IMAGE_QUOTA_FALLBACK: bool.default("true"),
   OPENAI_IMAGE_MODEL: z.string().default("gpt-image-1"),
 
   // Channel context used by the metadata prompt

@@ -5,7 +5,7 @@ import type { Config } from "./config.js";
 import type { Logger } from "./logger.js";
 import { fetchWithTimeout, jsonOrThrow } from "./lib/http.js";
 import { geminiGenerate } from "./lib/gemini.js";
-import { PermanentError } from "./lib/retry.js";
+import { HttpError, PermanentError } from "./lib/retry.js";
 import { renderThumbnail } from "./remotion/renderVideo.js";
 import { THUMBNAIL_DIMENSIONS, VIDEO_DIMENSIONS, type AspectRatio, type GeneratedMetadata } from "./types.js";
 
@@ -59,7 +59,13 @@ export class ImageGenerator {
   private async generate(prompt: string, ratio: AspectRatio, seed: string): Promise<Buffer> {
     switch (this.cfg.IMAGE_PROVIDER) {
       case "gemini":
-        return this.cfg.GEMINI_IMAGE_MODEL.startsWith("imagen") ? this.imagen(prompt, ratio) : this.geminiImage(prompt, ratio);
+        try {
+          return await (this.cfg.GEMINI_IMAGE_MODEL.startsWith("imagen") ? this.imagen(prompt, ratio) : this.geminiImage(prompt, ratio));
+        } catch (err) {
+          if (!(this.cfg.IMAGE_QUOTA_FALLBACK && err instanceof HttpError && err.status === 429)) throw err;
+          this.log.warn({ err: String(err) }, "Gemini image quota exhausted on every model; using procedural artwork");
+          return proceduralArt(seed, ratio);
+        }
       case "openai":
         return this.openai(prompt, ratio);
       default:
