@@ -212,7 +212,8 @@ export class PipelineOrchestrator {
         return this.store.setState(job.id, "audio_ready", { source, assets: { ...job.assets, audioPath }, audioDurationSec });
       }
       case "audio_ready": {
-        if (!job.source) throw new PermanentError("source metadata missing");
+        // A slim record from the state branch (cache evicted) has neither: fetch them again.
+        if (!job.source || !fileOk(job.assets.audioPath)) return this.store.setState(job.id, "pending");
         const source = job.source;
         let metadata = job.metadata ?? (await this.meta.generate(source, job.ratio));
         job = this.store.update(job.id, { metadata });
@@ -241,7 +242,8 @@ export class PipelineOrchestrator {
       }
       case "assets_generated": {
         const { audioPath, posterPath } = job.assets;
-        if (!fileOk(audioPath) || !fileOk(posterPath)) throw new PermanentError("audio/poster missing; retry the job from the start");
+        // Work files are gone (cache evicted; the job record came from the state branch): rebuild them, keeping the metadata.
+        if (!fileOk(audioPath) || !fileOk(posterPath)) return this.store.setState(job.id, "pending");
         const videoPath = path.join(dir, "video.mp4");
         if (!fileOk(videoPath, 10_000)) {
           await renderVideo({
@@ -261,8 +263,23 @@ export class PipelineOrchestrator {
         return this.store.setState(job.id, "rendered", { assets: { ...job.assets, videoPath } });
       }
       case "rendered": {
-        if (!job.metadata || !fileOk(job.assets.videoPath)) throw new PermanentError("rendered video missing");
-        const r = await this.yt().upload({ videoPath: job.assets.videoPath, metadata: job.metadata, publishAt: job.publishAt, existingVideoId: job.youtubeVideoId, language: job.source?.language, notBefore: job.createdAt });
+        if (!job.metadata || !fileOk(job.assets.videoPath)) {
+          // Cache evicted: keep an upload YouTube still has, else rebuild the video.
+          if (job.youtubeVideoId && (await this.yt().exists(job.youtubeVideoId))) {
+            return this.store.setState(job.id, "uploaded", { youtubeUrl: `https://youtu.be/${job.youtubeVideoId}` });
+          }
+          return this.store.setState(job.id, "pending", { youtubeVideoId: undefined });
+        }
+        const r = await this.yt().upload({
+          videoPath: job.assets.videoPath,
+          metadata: job.metadata,
+          publishAt: job.publishAt,
+          existingVideoId: job.youtubeVideoId,
+          language: job.source?.language,
+          notBefore: job.createdAt,
+          // Saved before the status check, so a quota error there can't lose the id (and cause a re-upload).
+          onUploaded: (youtubeVideoId) => void this.store.update(job.id, { youtubeVideoId }),
+        });
         return this.store.setState(job.id, "uploaded", { youtubeVideoId: r.videoId, youtubeUrl: r.url, publishAt: r.publishAt ?? job.publishAt, deferredUntil: undefined, lastError: undefined });
       }
       case "uploaded": {

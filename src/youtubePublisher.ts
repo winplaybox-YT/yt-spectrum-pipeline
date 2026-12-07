@@ -64,6 +64,8 @@ export interface UploadInput {
   language?: string;
   /** Only reuse a same-title upload added on/after this time (the job's creation). */
   notBefore?: string;
+  /** Called as soon as YouTube returns the new video's id. */
+  onUploaded?: (videoId: string) => void;
 }
 
 export interface UploadResult {
@@ -79,6 +81,17 @@ function quotaReason(err: unknown): string | undefined {
   return reasons.find((r) => ["quotaExceeded", "uploadLimitExceeded", "dailyLimitExceeded", "rateLimitExceeded"].includes(r));
 }
 
+/** Turn a YouTube quota error into a deferral (retry after the daily reset) instead of a failure. */
+export async function deferOnQuota<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (err) {
+    const reason = quotaReason(err);
+    if (reason && !(err instanceof QuotaDeferredError)) throw new QuotaDeferredError(`YouTube ${reason}`, nextQuotaReset());
+    throw err;
+  }
+}
+
 export class YouTubePublisher {
   private readonly yt: youtube_v3.Youtube;
   readonly quota: UploadQuota;
@@ -91,11 +104,14 @@ export class YouTubePublisher {
     this.quota = new UploadQuota(cfg.DATA_DIR, cfg.MAX_UPLOADS_PER_DAY);
   }
 
+  async exists(videoId: string): Promise<boolean> {
+    return deferOnQuota(async () => !!(await this.yt.videos.list({ part: ["id"], id: [videoId] })).data.items?.length);
+  }
+
   /** Find a video already uploaded by an earlier attempt (by stored id, else by exact title among recent uploads). */
   async findExisting(input: UploadInput): Promise<string | undefined> {
     if (input.existingVideoId) {
-      const r = await this.yt.videos.list({ part: ["id"], id: [input.existingVideoId] });
-      if (r.data.items?.length) return input.existingVideoId;
+      if (await this.exists(input.existingVideoId)) return input.existingVideoId;
     }
     const ch = await this.yt.channels.list({ part: ["contentDetails", "snippet"], mine: true });
     const me = ch.data.items?.[0];
@@ -110,13 +126,7 @@ export class YouTubePublisher {
   }
 
   async upload(input: UploadInput): Promise<UploadResult> {
-    try {
-      return await this.uploadOnce(input);
-    } catch (err) {
-      const reason = quotaReason(err);
-      if (reason && !(err instanceof QuotaDeferredError)) throw new QuotaDeferredError(`YouTube ${reason}`, nextQuotaReset());
-      throw err;
-    }
+    return deferOnQuota(() => this.uploadOnce(input));
   }
 
   private async uploadOnce(input: UploadInput): Promise<UploadResult> {
@@ -173,6 +183,7 @@ export class YouTubePublisher {
     }
     const videoId = res.data.id;
     if (!videoId) throw new Error("YouTube upload returned no video id");
+    input.onUploaded?.(videoId);
     this.quota.record();
     const st = (await this.yt.videos.list({ part: ["status"], id: [videoId] })).data.items?.[0]?.status;
     if (scheduled && (st?.privacyStatus !== "private" || !st?.publishAt)) throw new Error(`Uploaded ${videoId} but the schedule was not confirmed`);

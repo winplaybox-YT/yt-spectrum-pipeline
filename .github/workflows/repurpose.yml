@@ -6,8 +6,9 @@ run-name: repurpose ${{ inputs.channel }} ${{ inputs.url }}
 # A video URL makes one video; a channel URL makes all its videos + Shorts (Shorts render 9:16, videos 16:9).
 # Needs winplaybox-YT org secrets shared with this repo (names in ecosystem-hub config.json): GEMINI_API_KEY, OVD_WORKER_KEY,
 # and for uploads YT_TOKEN_<CHANNEL> (+ YT_TOKEN_<CHANNEL>_CLIENT or YT_CLIENT_SECRET_JSON). Variable OVD_WORKER_URL is optional.
-# Upload runs keep job state (and in-flight renders) in the Actions cache per channel: re-running the same URL resumes, retries
-# failed items, never uploads twice, and for channels continues with the next `limit` videos. Render-only runs start
+# Upload runs keep the job records (what is already uploaded) per channel on the `spectrum-state` branch, and in-flight renders
+# in the Actions cache: re-running the same URL resumes, retries failed items, never uploads twice (even after the cache is
+# evicted), and for channels continues with the next `limit` videos. Render-only runs start
 # clean (no cache) and only need the YouTube token for channel/playlist URLs.
 on:
   workflow_dispatch:
@@ -82,7 +83,7 @@ on:
         type: string
 
 permissions:
-  contents: read
+  contents: write # push job records to the spectrum-state branch
   issues: write
 
 concurrency:
@@ -95,6 +96,7 @@ jobs:
     timeout-minutes: 340
     env:
       DATA_DIR: ${{ github.workspace }}/spectrum-data
+      RUN_JOBS_FILE: ${{ github.workspace }}/run-jobs.json
       WORK_DIR: ${{ github.workspace }}/spectrum-work
       LLM_PROVIDER: gemini
       # commons = free Wikimedia Commons painting of the song's deity (no image quota/billing needed)
@@ -163,6 +165,12 @@ jobs:
             ${{ github.workspace }}/spectrum-work
           key: spectrum-jobs-${{ inputs.channel }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: spectrum-jobs-${{ inputs.channel }}-
+      - name: Load job records
+        if: inputs.upload
+        env:
+          IN_CHANNEL: ${{ inputs.channel }}
+          REPO_URL: https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git
+        run: scripts/job-state.sh load "$IN_CHANNEL" "$DATA_DIR"
       - name: Run pipeline
         env:
           IN_URL: ${{ inputs.url }}
@@ -186,6 +194,12 @@ jobs:
             ${{ github.workspace }}/spectrum-data
             ${{ github.workspace }}/spectrum-work
           key: spectrum-jobs-${{ inputs.channel }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Save job records
+        if: always() && inputs.upload
+        env:
+          IN_CHANNEL: ${{ inputs.channel }}
+          REPO_URL: https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git
+        run: scripts/job-state.sh save "$IN_CHANNEL" "$DATA_DIR"
       - name: Upload renders
         if: always() && !inputs.upload
         uses: actions/upload-artifact@v4
@@ -212,7 +226,9 @@ jobs:
             const fs = require("fs");
             const path = require("path");
             const dir = path.join(process.env.DATA_DIR, "jobs");
-            const jobs = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith(".json")).map((f) => JSON.parse(fs.readFileSync(path.join(dir, f), "utf8"))) : [];
+            // Only this request's jobs: the store also holds the channel's earlier ones (cache / spectrum-state branch).
+            const ids = fs.existsSync(process.env.RUN_JOBS_FILE) ? JSON.parse(fs.readFileSync(process.env.RUN_JOBS_FILE, "utf8")) : [];
+            const jobs = ids.map((id) => path.join(dir, `${id}.json`)).filter((f) => fs.existsSync(f)).map((f) => JSON.parse(fs.readFileSync(f, "utf8")));
             const run = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
             const upload = process.env.IN_UPLOAD === "true";
             const ok = process.env.OUTCOME === "success";
