@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { retime } from "../src/captions.js";
-import { captionPages } from "../src/remotion/Captions.js";
+import { activePage, captionPages } from "../src/remotion/Captions.js";
 import { pickCommons, scoreCommons, subjectTokens } from "../src/lib/commons.js";
 
 const seg = { start: 10, end: 14, text: "jai shani dev", words: [ { start: 10, end: 11, word: "jai" }, { start: 11, end: 12.5, word: "shani" }, { start: 12.5, end: 14, word: "dev" } ] };
@@ -94,4 +94,14 @@ describe("deity cut-out poster", () => {
       expect([meta.width, meta.height]).toEqual(size);
     }
   });
+});
+
+describe("activePage", () => {
+  const a = { start: 0, end: 2 }, b = { start: 2.05, end: 2.3 }, c = { start: 5, end: 6 };
+  it("keeps the sung page until its last word ends", () => expect(activePage([a, b, c], 2)).toBe(a));
+  it("fades in the next page before its first word", () => expect(activePage([a, b, c], 4.95)).toBe(c));
+  it("after a short page ends, keeps it instead of an older page", () => expect(activePage([a, b, c], 2.4)).toBe(b));
+  it("switches to the next page on the frame where it starts", () => expect(activePage([a, { start: 2, end: 3 }], 2)).toEqual({ start: 2, end: 3 }));
+
+  it("shows nothing in a long gap", () => expect(activePage([a, b, c], 3.5)).toBeUndefined());
 });
