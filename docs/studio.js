@@ -589,12 +589,13 @@ function drawFrame(cv, img, scrim, r, pos, style, levels, t) {
 
 // ---------- step 4: YouTube details ----------
 let titleOpts = [];
-function makeTitles() {
+/** `sync` rewrites the title field to the picked suggestion; typing in the field only re-highlights. */
+function makeTitles(sync = true) {
   const raw = (state.source?.title || "").replace(/#[^\s#]+/g, "").replace(/\s*[|｜-]\s*[^|｜-]*$/, (m) => (m.length < 30 ? "" : m)).trim();
   const d = subject();
   const short = ratio() === "9:16" ? " #Shorts" : "";
   titleOpts = raw ? [`${raw} | Lyrics${short}`, `${raw} 🙏 ${d.hi}${short}`, `${d.en} Bhajan with Lyrics | ${raw}`.slice(0, 100 - short.length) + short].map((o) => o.slice(0, 100)) : [];
-  if (state.titleIdx >= 0) {
+  if (sync && state.titleIdx >= 0) {
     if (titleOpts[state.titleIdx]) $("title").value = titleOpts[state.titleIdx];
     else (state.titleIdx = -1), ($("title").value = "");
   }
@@ -615,7 +616,7 @@ function makeTitles() {
 $("title").addEventListener("input", () => {
   const v = $("title").value.trim();
   state.titleIdx = !v ? -1 : titleOpts.indexOf(v) >= 0 ? titleOpts.indexOf(v) : -2;
-  makeTitles();
+  makeTitles(false);
   refreshChecks();
 });
 $("description").addEventListener("input", refreshChecks);
