@@ -650,7 +650,7 @@ function checks() {
     [$("rights").checked ? "ok" : "bad", $("rights").checked ? "Rights confirm kiye" : "Step 1 me rights wala box tick karo"],
     [title.length > 100 || /[<>]/.test(title) ? "bad" : "ok", title ? (/[<>]/.test(title) ? "Title me < ya > nahi chalega" : `Title ${title.length}/100${title.length > 60 ? " (60 ke andar best)" : ""}`) : "Title: AI banayega"],
     [bytes(desc) > 5000 ? "bad" : "ok", desc ? `Description ${bytes(desc)}/5000 bytes` : "Description: AI banayega (credit line ke saath)"],
-    [longTag || tagsLen > 500 ? "bad" : "ok", longTag ? `Tag 60 characters se lamba: "${longTag.slice(0, 20)}…"` : state.tags.length ? `Tags ${tagsLen}/500 characters` : "Tags: AI banayega"],
+    [longTag || tagsLen > 500 || state.tags.length > 60 ? "bad" : "ok", state.tags.length > 60 ? `Tags ${state.tags.length}/60 max` : longTag ? `Tag 60 characters se lamba: "${longTag.slice(0, 20)}…"` : state.tags.length ? `Tags ${tagsLen}/500 characters` : "Tags: AI banayega"],
     [state.images.thumbnail ? "ok" : "warn", state.images.thumbnail ? "Thumbnail: tumhari image" : "Thumbnail: workflow banayega"],
     [state.images.poster ? "ok" : "warn", state.images.poster ? "Poster: tumhari image" : "Poster: workflow banayega (Commons painting)"],
     ...(own !== "myself" ? [["warn", own === "other" ? "Kisi aur ka content: sirf video banegi, upload band" : "Source ka credit aur license description me rakho"]] : []),
