@@ -1,7 +1,13 @@
 {
-  "status": "running",
+  "status": "done",
   "upload": false,
   "run": "https://github.com/winplaybox-YT/yt-spectrum-pipeline/actions/runs/47921231006",
-  "updatedAt": "2026-12-07T21:17:49.105Z",
-  "jobs": []
+  "updatedAt": "2026-12-07T21:34:25.177Z",
+  "jobs": [
+    {
+      "state": "rendered",
+      "ratio": "9:16",
+      "title": "साढ़ेसाती और शनिदोष से पाएं राहत: शनि चालीसा #Shorts"
+    }
+  ]
 }
