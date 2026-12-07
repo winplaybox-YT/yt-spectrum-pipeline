@@ -187,7 +187,7 @@ export class PipelineOrchestrator {
             source ??= OvdClient.toSourceMetadata(resolved, videoId, job.sourceUrl);
           }
         }
-        if (!source && job.options.audioFile && !this.cfg.OVD_API_KEY) {
+        if (!source && job.options.audioFile && !OvdClient.configured(this.cfg)) {
           source = { videoId, url: job.sourceUrl, title: job.options.title ?? path.basename(job.options.audioFile, path.extname(job.options.audioFile)), description: "", tags: [] };
         }
         source ??= OvdClient.toSourceMetadata(await this.ovd.resolve(job.sourceUrl), videoId, job.sourceUrl);

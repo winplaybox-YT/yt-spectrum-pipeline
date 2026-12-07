@@ -94,8 +94,10 @@ export class YouTubePublisher {
       const r = await this.yt.videos.list({ part: ["id"], id: [input.existingVideoId] });
       if (r.data.items?.length) return input.existingVideoId;
     }
-    const ch = await this.yt.channels.list({ part: ["contentDetails"], mine: true });
-    const uploads = ch.data.items?.[0]?.contentDetails?.relatedPlaylists?.uploads;
+    const ch = await this.yt.channels.list({ part: ["contentDetails", "snippet"], mine: true });
+    const me = ch.data.items?.[0];
+    this.log.info({ channelId: me?.id, channel: me?.snippet?.title }, "uploading to channel");
+    const uploads = me?.contentDetails?.relatedPlaylists?.uploads;
     if (!uploads) return undefined;
     const recent = await this.yt.playlistItems.list({ part: ["snippet"], playlistId: uploads, maxResults: 50 });
     return recent.data.items?.find((i) => i.snippet?.title === input.metadata.title)?.snippet?.resourceId?.videoId ?? undefined;

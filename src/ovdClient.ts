@@ -40,6 +40,11 @@ interface OvdJob {
  *   GET  /api/jobs/{id}      X-Job-Token    -> status/progress
  *   GET  /api/jobs/{id}/file X-Job-Token    -> the .mp3 (or 302 to the worker's HTTPS result)
  * Server-to-server auth: X-API-Key (AUTOMATION_API_KEY or an ovd_st_ service token).
+ *
+ * Without OVD_API_KEY it uses the OVD download worker (anydownloader pc-worker) instead:
+ *   POST {OVD_WORKER_URL}/extract  {url}                              -> {ok, id, title, description, author, duration}
+ *   POST {OVD_WORKER_URL}/download {url, kind:"audio", quality:"320"} -> {ok, url}  (signed 15-min link to the .mp3)
+ * Auth: X-Worker-Key. The worker runs one download at a time and answers 429 while busy.
  */
 export class OvdClient {
   constructor(
@@ -47,8 +52,55 @@ export class OvdClient {
     private readonly log: Logger,
   ) {}
 
+  /** True when the worker should be used (no API key, worker configured). */
+  get usesWorker(): boolean {
+    return !this.cfg.OVD_API_KEY && !!this.cfg.OVD_WORKER_URL && !!this.cfg.OVD_WORKER_KEY;
+  }
+
+  static configured(cfg: Config): boolean {
+    return !!cfg.OVD_API_KEY || (!!cfg.OVD_WORKER_URL && !!cfg.OVD_WORKER_KEY);
+  }
+
+  private async workerPost<T>(p: string, body: unknown, timeoutMs: number): Promise<T> {
+    const base = this.cfg.OVD_WORKER_URL!.replace(/\/+$/, "");
+    for (let attempt = 1; ; attempt++) {
+      const res = await fetchWithTimeout(`${base}${p}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Worker-Key": this.cfg.OVD_WORKER_KEY!, "User-Agent": "yt-spectrum-pipeline/0.1", Accept: "application/json" },
+        body: JSON.stringify(body),
+        timeoutMs,
+      });
+      if (res.status === 401 || res.status === 403) throw new PermanentError(`OVD worker rejected the key (HTTP ${res.status})`);
+      if (res.status === 429 && attempt < 30) {
+        this.log.info({ attempt }, "ovd worker busy; waiting");
+        await sleep(20_000);
+        continue;
+      }
+      const data = await jsonOrThrow<T & { ok?: boolean; error?: string }>(res, `OVD worker ${p}`);
+      if (data.ok === false) throw new HttpError(`OVD worker ${p}: ${data.error ?? "failed"}`, 502);
+      return data;
+    }
+  }
+
+  async workerResolve(sourceUrl: string): Promise<OvdResolved> {
+    const r = await this.workerPost<{ id?: string; title?: string; description?: string; author?: { displayName?: string; username?: string }; duration?: number }>(
+      "/extract",
+      { url: sourceUrl },
+      this.cfg.OVD_REQUEST_TIMEOUT_MS,
+    );
+    return { platform: "youtube", contentType: /\/shorts\//.test(sourceUrl) ? "short" : "video", id: r.id ?? "", url: sourceUrl, title: r.title, description: r.description, author: r.author, duration: r.duration };
+  }
+
+  async workerDownloadMp3(sourceUrl: string, dest: string): Promise<number> {
+    const { url } = await this.workerPost<{ url?: string }>("/download", { url: sourceUrl, kind: "audio", quality: "320" }, this.cfg.OVD_JOB_TIMEOUT_MS);
+    if (!url) throw new HttpError("OVD worker returned no file URL", 502);
+    const file = await fetchWithTimeout(url, { timeoutMs: this.cfg.OVD_JOB_TIMEOUT_MS });
+    if (!file.ok) throw new HttpError(`OVD worker file: HTTP ${file.status}`, file.status);
+    return streamToFile(file.body, dest);
+  }
+
   private headers(extra: Record<string, string> = {}): Record<string, string> {
-    if (!this.cfg.OVD_API_KEY) throw new PermanentError("OVD_API_KEY is not set (the OVD backend's AUTOMATION_API_KEY or an ovd_st_ service token)");
+    if (!this.cfg.OVD_API_KEY) throw new PermanentError("OVD is not configured: set OVD_API_KEY (AUTOMATION_API_KEY or an ovd_st_ service token) or OVD_WORKER_URL + OVD_WORKER_KEY");
     return { "X-API-Key": this.cfg.OVD_API_KEY, "User-Agent": "yt-spectrum-pipeline/0.1", Accept: "application/json", ...extra };
   }
 
@@ -57,6 +109,7 @@ export class OvdClient {
   }
 
   async resolve(sourceUrl: string): Promise<OvdResolved> {
+    if (this.usesWorker) return this.workerResolve(sourceUrl);
     const res = await fetchWithTimeout(this.url("/api/resolve"), {
       method: "POST",
       headers: this.headers({ "Content-Type": "application/json" }),
@@ -144,16 +197,28 @@ export class OvdClient {
 
   /** resolve -> mp3 job -> poll -> download. Returns the resolve payload (metadata) and the local mp3 path. */
   async extractMp3(sourceUrl: string, dest: string, idempotencyKey: string): Promise<{ resolved: OvdResolved; bytes: number }> {
+    if (this.usesWorker) {
+      const resolved = await this.workerResolve(sourceUrl).catch((err) => {
+        this.log.warn({ err: String(err) }, "ovd worker extract failed; continuing with the download");
+        return { platform: "youtube", contentType: "video", id: "", url: sourceUrl } as OvdResolved;
+      });
+      const bytes = await this.workerDownloadMp3(sourceUrl, dest);
+      return { resolved, bytes: this.checkBytes(bytes, dest) };
+    }
     const resolved = await this.resolve(sourceUrl);
     const token = OvdClient.pickAudioToken(resolved);
     const { jobId, accessToken } = await this.createMp3Job(token, sourceUrl, resolved.title, idempotencyKey);
     this.log.info({ ovdJob: jobId }, "ovd mp3 job queued");
     await this.waitForJob(jobId, accessToken);
     const bytes = await this.downloadJobFile(jobId, accessToken, dest);
+    return { resolved, bytes: this.checkBytes(bytes, dest) };
+  }
+
+  private checkBytes(bytes: number, dest: string): number {
     if (bytes < 1024) {
       fs.rmSync(dest, { force: true });
       throw new HttpError(`OVD returned an empty audio file (${bytes} bytes)`, 502);
     }
-    return { resolved, bytes };
+    return bytes;
   }
 }

@@ -35,6 +35,8 @@ Fill in `.env`:
 | Key | Where from |
 |---|---|
 | `OVD_API_KEY` | OVD backend `AUTOMATION_API_KEY`, or an `ovd_st_…` service token with `media:resolve` + `media:download` |
+| `OVD_WORKER_URL`, `OVD_WORKER_KEY` | Instead of `OVD_API_KEY`: the OVD download worker (`POST /extract`, `POST /download {kind:"audio"}`, `X-Worker-Key`) |
+| `YT_TOKEN_JSON` | Instead of the three `YT_*` values: a channel token JSON (google-auth `authorized_user` or `{refresh_token}` + `YT_CLIENT_SECRET_JSON`), e.g. Remotion's `YT_TOKEN_<CHANNEL>` |
 | `GEMINI_API_KEY` | Google AI Studio (text + Imagen). Or `LLM_PROVIDER=openai` / `IMAGE_PROVIDER=openai` + `OPENAI_API_KEY` |
 | `YT_CLIENT_ID`, `YT_CLIENT_SECRET` | Google Cloud console → OAuth client (Desktop app), YouTube Data API v3 enabled |
 | `YT_REFRESH_TOKEN` | `npm run pipeline -- auth` (open the printed URL, choose the target channel) |

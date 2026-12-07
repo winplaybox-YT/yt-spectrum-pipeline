@@ -17,6 +17,10 @@ const schema = z.object({
   OVD_POLL_INTERVAL_MS: int(3000),
   OVD_JOB_TIMEOUT_MS: int(20 * 60_000),
   OVD_REQUEST_TIMEOUT_MS: int(90_000),
+  // Alternative: the OVD download worker (anydownloader pc-worker, e.g. https://worker.winplaybox.in).
+  // Used when OVD_API_KEY is unset: POST /extract (metadata) + POST /download {kind:"audio"} with X-Worker-Key.
+  OVD_WORKER_URL: str,
+  OVD_WORKER_KEY: str,
 
   // YouTube source reading (channel listing, tags). Falls back to the OAuth credentials below when unset.
   YOUTUBE_API_KEY: str,
