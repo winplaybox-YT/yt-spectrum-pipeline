@@ -83,11 +83,21 @@ export class YouTubeSource {
       const id = res.data.items?.[0]?.id;
       if (id) return id;
     }
-    // /c/<custom> has no direct lookup; search (100 quota units) as a last resort.
-    const s = await this.yt.search.list({ part: ["snippet"], q: ref.value, type: ["channel"], maxResults: 1 });
-    const id = s.data.items?.[0]?.snippet?.channelId;
-    if (!id) throw new PermanentError(`YouTube channel "${ref.value}" not found`);
-    return id;
+    // /c/<custom> has no direct lookup: try it as a handle, then search (100 quota units) and accept only an exact match.
+    const want = ref.value.replace(/^@/, "").toLowerCase();
+    if (ref.by !== "handle") {
+      const h = await this.yt.channels.list({ part: ["id"], forHandle: want });
+      if (h.data.items?.[0]?.id) return h.data.items[0].id;
+    }
+    const s = await this.yt.search.list({ part: ["snippet"], q: ref.value, type: ["channel"], maxResults: 5 });
+    const ids = (s.data.items ?? []).map((i) => i.snippet?.channelId).filter((x): x is string => !!x);
+    if (ids.length) {
+      const ch = await this.yt.channels.list({ part: ["snippet"], id: ids });
+      const norm = (x?: string | null) => (x ?? "").replace(/^@/, "").replace(/\s+/g, "").toLowerCase();
+      const hit = ch.data.items?.find((c) => norm(c.snippet?.customUrl) === norm(want) || norm(c.snippet?.title) === norm(want));
+      if (hit?.id) return hit.id;
+    }
+    throw new PermanentError(`YouTube channel "${ref.value}" not found; use its /channel/UC… or /@handle URL`);
   }
 
   /** All uploads of a channel (oldest first), split into Shorts and long-form via the channel's UUSH Shorts playlist. */
