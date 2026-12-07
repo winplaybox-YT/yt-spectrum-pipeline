@@ -151,7 +151,8 @@ export class ImageGenerator {
       const cut = await this.cutout(hit.data);
       await (cut ? haloPoster(cut, ratio) : framedPoster(hit.data, ratio)).then((b) => fs.writeFileSync(outPath, b));
       this.log.info({ image: hit.image.title, license: hit.image.license, cutout: !!cut }, "poster from Wikimedia Commons");
-      return { path: outPath, credit: creditLine(hit.image) };
+      // CC BY(-SA) asks for changes to be indicated.
+      return { path: outPath, credit: cut ? `${creditLine(hit.image)}, background removed` : creditLine(hit.image) };
     }
     this.log.warn({ subject: meta.subject }, "no free image of the subject; using procedural artwork");
     await sharp(await proceduralArt(seed, ratio)).jpeg({ quality: 93, mozjpeg: true }).toFile(outPath);
