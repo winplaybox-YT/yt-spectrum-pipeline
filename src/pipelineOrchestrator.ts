@@ -9,7 +9,7 @@ import { ImageGenerator } from "./imageGenerator.js";
 import { MetadataGenerator } from "./metadataGenerator.js";
 import { OvdClient } from "./ovdClient.js";
 import { probeDurationSeconds, renderVideo } from "./remotion/renderVideo.js";
-import { JobStore, type JobOptions, type StoredJob } from "./jobStore.js";
+import { JobStore, idempotencyKey, type JobOptions, type StoredJob } from "./jobStore.js";
 import { QuotaDeferredError, YouTubePublisher } from "./youtubePublisher.js";
 import { YouTubeSource, parseYouTubeUrl, videoUrl, type IncludeFilter } from "./youtubeSource.js";
 import type { AspectRatio, JobState, RatioOption } from "./types.js";
@@ -68,7 +68,7 @@ export class PipelineOrchestrator {
       else {
         if (!YouTubeSource.available(this.cfg)) throw new PermanentError("Channel/playlist URLs need YOUTUBE_API_KEY or YouTube OAuth credentials to list videos");
         const src = new YouTubeSource(this.cfg);
-        const listed = ref.kind === "channel" ? await src.listChannel(ref, req.include ?? "all", req.limit) : await src.listPlaylist(ref.playlistId, req.limit);
+        const listed = ref.kind === "channel" ? await src.listChannel(ref, req.include ?? "all") : await src.listPlaylist(ref.playlistId);
         this.log.info({ url: u, videos: listed.filter((v) => !v.isShort).length, shorts: listed.filter((v) => v.isShort).length }, "expanded source");
         items.push(...listed.map((v) => ({ videoId: v.videoId, url: v.url, isShort: v.isShort })));
       }
@@ -77,13 +77,16 @@ export class PipelineOrchestrator {
     const gap = parseInterval(req.interval ?? "24h");
     const options: JobOptions = { upload: req.upload !== false, audioFile: req.audioFile, title: req.title };
     const jobs: StoredJob[] = [];
+    // `limit` caps NEW jobs, so re-running the same channel URL continues with the next videos (and resumes/retries known ones).
     let slot = 0;
-    for (const it of req.limit ? items.slice(0, req.limit) : items) {
+    for (const it of items) {
       const ratio: AspectRatio = req.ratio && req.ratio !== "auto" ? req.ratio : it.isShort ? "9:16" : "16:9";
+      const known = this.store.get(idempotencyKey(it.videoId, ratio).slice(0, 16));
+      if (!known && req.limit !== undefined && slot >= req.limit) continue;
       const publishAt = firstAt !== undefined ? new Date(firstAt + gap * slot).toISOString().replace(/\.\d{3}Z$/, "Z") : undefined;
       const { job, created } = this.store.createOrGet({ videoId: it.videoId, sourceUrl: it.url, ratio, publishAt, options });
       if (created) slot++;
-      jobs.push(job);
+      jobs.push(job.state === "failed" ? this.retry(job.id) : job);
     }
     return jobs;
   }
