@@ -262,8 +262,8 @@ export class PipelineOrchestrator {
         return this.store.setState(job.id, "rendered", { assets: { ...job.assets, videoPath } });
       }
       case "rendered": {
-        if (!job.metadata) throw new PermanentError("metadata missing");
         if (!fileOk(job.assets.videoPath)) return this.store.setState(job.id, "pending");
+        if (!job.metadata) throw new PermanentError("metadata missing");
         const r = await this.yt().upload({ videoPath: job.assets.videoPath, metadata: job.metadata, publishAt: job.publishAt, existingVideoId: job.youtubeVideoId, language: job.source?.language, notBefore: job.createdAt });
         return this.store.setState(job.id, "uploaded", { youtubeVideoId: r.videoId, youtubeUrl: r.url, publishAt: r.publishAt ?? job.publishAt, deferredUntil: undefined, lastError: undefined });
       }
