@@ -33,7 +33,8 @@ export const Captions: React.FC<{ lines: CaptionLine[]; ratio: Ratio; accent: st
   const portrait = ratio === "9:16";
   const pages = React.useMemo(() => captionPages(lines, portrait ? 4 : 7), [lines, portrait]);
   const t = frame / fps;
-  const page = pages.find((p) => t >= p.start - 0.1 && t <= p.end + 0.5);
+  // A page being sung wins over the previous page's fade-out tail.
+  const page = [...pages].reverse().find((p) => t >= p.start - 0.1 && t <= p.end) ?? pages.find((p) => t > p.end && t <= p.end + 0.5);
   if (!page) return null;
   const opacity = interpolate(t, [page.start - 0.1, page.start + 0.1, page.end + 0.35, page.end + 0.5], [0, 1, 1, 0], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
   const size = portrait ? 66 : 54;
