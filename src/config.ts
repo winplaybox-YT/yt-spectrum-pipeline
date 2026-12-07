@@ -70,7 +70,7 @@ const schema = z.object({
   KEEP_ARTIFACTS: bool.default("false"),
   DEFAULT_TIMEZONE: z.string().default("Asia/Kolkata"),
   PIPELINE_CONCURRENCY: int(1),
-  STAGE_MAX_RETRIES: int(3),
+  STAGE_MAX_RETRIES: int(5),
   LOG_LEVEL: z.string().default("info"),
 
   // HTTP API / webhook
