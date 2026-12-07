@@ -23,6 +23,15 @@ export function captionPages(lines: CaptionLine[], size: number): CaptionLine[] 
   return pages;
 }
 
+/** The page being sung wins, then the next page's fade-in, then the latest page's fade-out tail. */
+export function activePage<P extends { start: number; end: number }>(pages: P[], t: number): P | undefined {
+  return (
+    pages.find((p) => t >= p.start && t <= p.end) ??
+    pages.find((p) => t >= p.start - 0.1 && t < p.start) ??
+    [...pages].reverse().find((p) => t > p.end && t <= p.end + 0.5)
+  );
+}
+
 /**
  * Karaoke lyrics: the current page of words with the sung word highlighted. 9:16 sits just under the spectrum,
  * above the Shorts title/channel overlay; 16:9 sits under the spectrum, above the player control bar.
@@ -33,8 +42,7 @@ export const Captions: React.FC<{ lines: CaptionLine[]; ratio: Ratio; accent: st
   const portrait = ratio === "9:16";
   const pages = React.useMemo(() => captionPages(lines, portrait ? 4 : 7), [lines, portrait]);
   const t = frame / fps;
-  // A page being sung wins over the previous page's fade-out tail.
-  const page = [...pages].reverse().find((p) => t >= p.start - 0.1 && t <= p.end) ?? pages.find((p) => t > p.end && t <= p.end + 0.5);
+  const page = activePage(pages, t);
   if (!page) return null;
   const opacity = interpolate(t, [page.start - 0.1, page.start + 0.1, page.end + 0.35, page.end + 0.5], [0, 1, 1, 0], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
   const size = portrait ? 66 : 54;
