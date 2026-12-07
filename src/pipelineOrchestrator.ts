@@ -213,7 +213,7 @@ export class PipelineOrchestrator {
       }
       case "audio_ready": {
         // A slim record from the state branch (cache evicted) has neither: fetch them again.
-        if (!job.source || !fileOk(job.assets.audioPath, 1024)) return this.store.setState(job.id, "pending");
+        if (!job.source || !fileOk(job.assets.audioPath)) return this.store.setState(job.id, "pending");
         const source = job.source;
         let metadata = job.metadata ?? (await this.meta.generate(source, job.ratio));
         job = this.store.update(job.id, { metadata });
@@ -263,10 +263,13 @@ export class PipelineOrchestrator {
         return this.store.setState(job.id, "rendered", { assets: { ...job.assets, videoPath } });
       }
       case "rendered": {
-        // Without the video (cache evicted) rebuild it, unless YouTube already has it: then upload() just reuses that id.
-        if (!job.metadata || (!fileOk(job.assets.videoPath) && !job.youtubeVideoId)) return this.store.setState(job.id, "pending");
+        if (!job.metadata || !fileOk(job.assets.videoPath)) {
+          // Cache evicted: keep an upload YouTube already has, else rebuild the video.
+          if (job.youtubeVideoId) return this.store.setState(job.id, "uploaded", { youtubeUrl: `https://youtu.be/${job.youtubeVideoId}` });
+          return this.store.setState(job.id, "pending");
+        }
         const r = await this.yt().upload({
-          videoPath: job.assets.videoPath!,
+          videoPath: job.assets.videoPath,
           metadata: job.metadata,
           publishAt: job.publishAt,
           existingVideoId: job.youtubeVideoId,

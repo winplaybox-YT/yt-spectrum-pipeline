@@ -35,4 +35,27 @@ describe("job record without its work files", () => {
       expect(next.metadata).toEqual(metadata);
     }
   });
+
+  it("keeps an upload YouTube already has instead of rebuilding it", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rec-"));
+    const orch = new PipelineOrchestrator(loadConfig({ DATA_DIR: dir, WORK_DIR: dir } as NodeJS.ProcessEnv), logger);
+    const [job] = await orch.enqueue({ urls: ["https://youtu.be/aaaaaaaaaaa"], ratio: "16:9" });
+    orch.store.setState(job!.id, "rendered", { youtubeVideoId: "vid123" });
+    const next = await (orch as unknown as { step(j: unknown, l: unknown): Promise<{ state: string; youtubeUrl?: string }> }).step(orch.store.get(job!.id), logger);
+    expect(next.state).toBe("uploaded");
+    expect(next.youtubeUrl).toBe("https://youtu.be/vid123");
+  });
+
+  it("a small local audio file still moves on from audio_ready", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rec-"));
+    const orch = new PipelineOrchestrator(loadConfig({ DATA_DIR: dir, WORK_DIR: dir } as NodeJS.ProcessEnv), logger);
+    const [job] = await orch.enqueue({ urls: ["https://youtu.be/aaaaaaaaaaa"], ratio: "16:9" });
+    const audioPath = path.join(dir, "tiny.mp3");
+    fs.writeFileSync(audioPath, Buffer.alloc(500));
+    const source = { videoId: "aaaaaaaaaaa", url: "https://youtu.be/aaaaaaaaaaa", title: "t", description: "", tags: [] };
+    orch.store.setState(job!.id, "audio_ready", { source, assets: { audioPath } });
+    const o = orch as unknown as { step(j: unknown, l: unknown): Promise<{ state: string }>; meta: { generate(): Promise<never> } };
+    o.meta.generate = () => Promise.reject(new Error("reached metadata"));
+    await expect(o.step(orch.store.get(job!.id), logger)).rejects.toThrow("reached metadata");
+  });
 });
