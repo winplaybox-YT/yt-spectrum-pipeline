@@ -677,7 +677,10 @@ function refreshPublish() {
   $("whenBox").classList.toggle("hidden", w !== "schedule");
   $("slotsBox").classList.toggle("hidden", w !== "auto");
   $("privacy").querySelectorAll("button").forEach((b) => (b.disabled = w !== "now"));
+  if (w !== "now" && state.lastWhen === "now") state.nowPrivacy = seg("privacy");
   if (w !== "now") setSeg("privacy", "public");
+  else if (state.lastWhen && state.lastWhen !== "now" && state.nowPrivacy) setSeg("privacy", state.nowPrivacy);
+  state.lastWhen = w;
   $("privacyNote").textContent = w === "now" ? "" : "Schedule wali video publish time tak Private rehti hai, phir apne aap Public.";
   const priv = seg("privacy");
   $("warn").textContent = `Dhyan do: request (title, description, tags aur images) is repo ki public spectrum-uploads branch pe save hoti hai.${priv !== "public" ? " Unlisted/Private video ka link wahan nahi likha jaata, par details dikh sakti hain." : ""}`;
