@@ -1,0 +1,231 @@
+name: repurpose
+
+# Manual only (ecosystem-hub audit: secrets run only on schedule/workflow_dispatch).
+# YouTube URL/channel -> MP3 via the OVD worker -> Gemini metadata + poster/thumbnail -> Remotion spectrum video -> upload/schedule.
+# A video URL makes one video; a channel URL makes all its videos + Shorts (Shorts render 9:16, videos 16:9).
+# Needs winplaybox-YT org secrets shared with this repo (names in ecosystem-hub config.json): GEMINI_API_KEY, OVD_WORKER_KEY,
+# and for uploads YT_TOKEN_<CHANNEL> (+ YT_TOKEN_<CHANNEL>_CLIENT or YT_CLIENT_SECRET_JSON). Variable OVD_WORKER_URL is optional.
+# Upload runs keep job state (and in-flight renders) in the Actions cache per channel: re-running the same URL resumes, retries
+# failed items, never uploads twice, and for channels continues with the next `limit` videos. Render-only runs start
+# clean (no cache) and only need the YouTube token for channel/playlist URLs.
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: "YouTube video, Shorts, playlist or channel URL"
+        required: true
+        type: string
+      channel:
+        description: "Upload to this channel (YT_TOKEN_<CHANNEL> secret)"
+        required: true
+        default: DIGITAL_IMMORTALS
+        type: choice
+        options:
+          - DIGITAL_IMMORTALS
+          - ALLTRAINREELS
+          - BACHKE_DIKHAO
+          - CHAKRA_PUZZLE
+          - DIMAAG_LOCK
+          - EPICBHARATSAGA
+          - INDIAN_HORROR_TAPES
+          - KAALI_PEELI_CHASE
+          - LIAR_LINEUP
+          - UNPAPER_SHORT
+          - MINDNEST_EN
+          - MINDNEST_HI
+          - MINDNEST_AR
+          - MINDNEST_DE
+          - MINDNEST_ES
+          - MINDNEST_FIL
+          - MINDNEST_FR
+          - MINDNEST_JA
+          - MINDNEST_KO
+          - MINDNEST_PT
+          - MINDNEST_VI
+      schedule:
+        description: "First publish time in IST, e.g. 2026-12-10 18:00 (empty = publish now)"
+        required: false
+        default: ""
+        type: string
+      interval:
+        description: "Gap between scheduled videos of a channel/batch"
+        required: false
+        default: "24h"
+        type: string
+      include:
+        description: "For channel URLs"
+        required: false
+        default: all
+        type: choice
+        options: [all, videos, shorts]
+      limit:
+        description: "Max videos this run (YouTube quota allows ~6 uploads/day)"
+        required: false
+        default: "6"
+        type: string
+      ratio:
+        description: "auto = Shorts 9:16, videos 16:9"
+        required: false
+        default: auto
+        type: choice
+        options: [auto, "16:9", "9:16"]
+      upload:
+        description: "Upload to YouTube (off = render only, download from the run's artifacts)"
+        required: false
+        default: true
+        type: boolean
+      request:
+        description: "Issue number of a Spectrum request form (set by request.yml; progress is commented there)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: repurpose-${{ inputs.channel }}
+  cancel-in-progress: false
+
+jobs:
+  repurpose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    env:
+      DATA_DIR: ${{ github.workspace }}/spectrum-data
+      WORK_DIR: ${{ github.workspace }}/spectrum-work
+      LLM_PROVIDER: gemini
+      # commons = free Wikimedia Commons painting of the song's deity (no image quota/billing needed)
+      IMAGE_PROVIDER: ${{ vars.SPECTRUM_IMAGE_PROVIDER || 'commons' }}
+      CAPTIONS: "true"
+      WHISPER_MODEL: ${{ vars.SPECTRUM_WHISPER_MODEL || 'small' }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GEMINI_TEXT_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-3.8-flash' }}
+      GEMINI_IMAGE_MODEL: ${{ vars.GEMINI_IMAGE_MODEL || 'gemini-2.5-flash-image' }}
+      OVD_WORKER_URL: ${{ vars.OVD_WORKER_URL || 'https://worker.winplaybox.in' }}
+      OVD_WORKER_KEY: ${{ secrets.OVD_WORKER_KEY }}
+      YT_TOKEN_JSON: ${{ secrets[format('YT_TOKEN_{0}', inputs.channel)] }}
+      YT_CLIENT_SECRET_JSON: ${{ secrets[format('YT_TOKEN_{0}_CLIENT', inputs.channel)] || secrets.YT_CLIENT_SECRET_JSON }}
+      KEEP_ARTIFACTS: ${{ inputs.upload && 'false' || 'true' }}
+    steps:
+      - name: Tell the request issue
+        if: inputs.request != ''
+        uses: actions/github-script@v7
+        env:
+          REQUEST: ${{ inputs.request }}
+        with:
+          script: |
+            const url = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            await github.rest.issues.createComment({ ...context.repo, issue_number: Number(process.env.REQUEST), body: `▶️ Run chal raha hai (~10–20 min per video): ${url}` });
+      - name: Check secrets
+        env:
+          IN_UPLOAD: ${{ inputs.upload }}
+          IN_CHANNEL: ${{ inputs.channel }}
+        run: |
+          missing=()
+          [ -n "$GEMINI_API_KEY" ] || missing+=("GEMINI_API_KEY")
+          [ -n "$OVD_WORKER_KEY" ] || missing+=("OVD_WORKER_KEY")
+          [ "$IN_UPLOAD" != "true" ] || [ -n "$YT_TOKEN_JSON" ] || missing+=("YT_TOKEN_${IN_CHANNEL}")
+          if [ ${#missing[@]} -gt 0 ]; then
+            printf '::error::Missing winplaybox-YT org secret %s (Organization settings -> Secrets -> Actions, share with yt-spectrum-pipeline)\n' "${missing[@]}"
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with: { node-version: "20", cache: "npm" }
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-noto-core
+      - run: npm ci
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      # Pin av<18: PyAV 19.x dropped metadata_errors='ignore' from av.open(), breaking faster-whisper.
+      # rembg: free MindNest-style cut-out of plain-background deity paintings for the poster.
+      - run: python -m pip install --quiet "faster-whisper>=1.2.1" "av<18" "rembg[cpu]>=2.0.67"
+      - name: Cache Whisper model
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: whisper-${{ vars.SPECTRUM_WHISPER_MODEL || 'small' }}
+      - name: Cache rembg model
+        uses: actions/cache@v4
+        with:
+          path: ~/.rembg
+          key: rembg-isnet-general-use
+      - name: Restore job state
+        if: inputs.upload
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ github.workspace }}/spectrum-data
+            ${{ github.workspace }}/spectrum-work
+          key: spectrum-jobs-${{ inputs.channel }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: spectrum-jobs-${{ inputs.channel }}-
+      - name: Run pipeline
+        env:
+          IN_URL: ${{ inputs.url }}
+          IN_SCHEDULE: ${{ inputs.schedule }}
+          IN_INTERVAL: ${{ inputs.interval }}
+          IN_INCLUDE: ${{ inputs.include }}
+          IN_LIMIT: ${{ inputs.limit }}
+          IN_RATIO: ${{ inputs.ratio }}
+          IN_UPLOAD: ${{ inputs.upload }}
+        run: |
+          args=(run "$IN_URL" --ratio "$IN_RATIO" --include "$IN_INCLUDE" --interval "$IN_INTERVAL" --tz Asia/Kolkata)
+          [ -n "$IN_LIMIT" ] && args+=(--limit "$IN_LIMIT")
+          [ -n "$IN_SCHEDULE" ] && args+=(--schedule "$IN_SCHEDULE")
+          [ "$IN_UPLOAD" = "true" ] || args+=(--no-upload)
+          npm run pipeline -- "${args[@]}"
+      - name: Save job state
+        if: always() && inputs.upload
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ github.workspace }}/spectrum-data
+            ${{ github.workspace }}/spectrum-work
+          key: spectrum-jobs-${{ inputs.channel }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Upload renders
+        if: always() && !inputs.upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: spectrum-renders
+          path: |
+            ${{ github.workspace }}/spectrum-work/**/*.mp4
+            ${{ github.workspace }}/spectrum-work/**/*.jpg
+            ${{ github.workspace }}/spectrum-work/**/*.png
+            ${{ github.workspace }}/spectrum-work/**/captions.json
+            # job metadata: generated title/description (incl. the Commons artwork credit) and tags
+            ${{ github.workspace }}/spectrum-data/**/*.json
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Report to the request issue
+        if: always() && inputs.request != ''
+        uses: actions/github-script@v7
+        env:
+          REQUEST: ${{ inputs.request }}
+          IN_UPLOAD: ${{ inputs.upload }}
+          OUTCOME: ${{ job.status }}
+        with:
+          script: |
+            const fs = require("fs");
+            const path = require("path");
+            const dir = path.join(process.env.DATA_DIR, "jobs");
+            const jobs = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith(".json")).map((f) => JSON.parse(fs.readFileSync(path.join(dir, f), "utf8"))) : [];
+            const run = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const upload = process.env.IN_UPLOAD === "true";
+            const ok = process.env.OUTCOME === "success";
+            const rows = jobs.map((j) => {
+              const title = (j.metadata?.title || j.source?.title || j.sourceUrl).replace(/\|/g, "/");
+              const result = j.youtubeUrl ? `[YouTube](${j.youtubeUrl})${j.publishAt ? ` (schedule ${j.publishAt})` : ""}` : j.state === "failed" ? `❌ ${String(j.attempts?.at(-1)?.error || "failed").slice(0, 120).replace(/\|/g, "/")}` : j.state;
+              return `| ${title} | ${j.ratio} | ${result} |`;
+            });
+            const lines = [
+              ok ? "✅ Ho gaya." : "❌ Run fail hua, log dekho.",
+              "",
+              ...(rows.length ? ["| Video | Ratio | Result |", "|---|---|---|", ...rows, ""] : []),
+              upload ? `Run: ${run}` : `Video, poster, thumbnail, captions aur title/description: ${run} → **Artifacts → spectrum-renders** (7 din).`,
+            ];
+            const issue_number = Number(process.env.REQUEST);
+            await github.rest.issues.createComment({ ...context.repo, issue_number, body: lines.join("\n") });
+            if (ok) await github.rest.issues.update({ ...context.repo, issue_number, state: "closed" });

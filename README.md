@@ -8,6 +8,20 @@ YouTube URL / channel → OVD MP3 → AI metadata + poster + thumbnail → Remot
 
 Standalone: does not touch the existing Remotion channel pipeline or OVD code; it only calls OVD's public API.
 
+## Run it from GitHub (URL only)
+
+[New issue → 🎵 Spectrum video](https://github.com/winplaybox-YT/yt-spectrum-pipeline/issues/new?template=spectrum.yml): paste the URL, pick the channel, submit. `request.yml` (no secrets) starts `repurpose.yml`, which comments the run link and the result on the issue and closes it. Only owners/members/collaborators can start a run. Or run **Actions → repurpose** by hand.
+
+Secrets are winplaybox-YT org secrets shared with this repo (names tracked in [ecosystem-hub `config.json`](https://github.com/winplaybox-YT/ecosystem-hub/blob/main/config.json)):
+
+| Secret | Needed for |
+|---|---|
+| `GEMINI_API_KEY` | every run (metadata, lyric fixes; free text quota) |
+| `OVD_WORKER_KEY` | every run (MP3 via the OVD worker; URL from variable `OVD_WORKER_URL`, default `https://worker.winplaybox.in`) |
+| `YT_TOKEN_<CHANNEL>` + `YT_TOKEN_<CHANNEL>_CLIENT` (or `YT_CLIENT_SECRET_JSON`) | uploads, and channel/playlist URLs |
+
+Render-only runs (Upload = Nahi) attach the video, poster, thumbnail, captions and metadata as the `spectrum-renders` artifact for 7 days. Upload runs keep job state in the Actions cache per channel, so re-running a channel URL continues with the next videos and never uploads twice.
+
 ## Pipeline
 
 | State | Stage | Module |

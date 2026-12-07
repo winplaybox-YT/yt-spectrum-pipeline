@@ -1,0 +1,64 @@
+name: "🎵 Spectrum video (YouTube URL)"
+description: "YouTube video/Shorts ya channel URL do — spectrum video ban ke channel pe jayega."
+title: "Spectrum: "
+labels: [spectrum]
+body:
+  - type: input
+    id: url
+    attributes:
+      label: YouTube URL
+      description: "Video/Shorts URL = sirf wo video. Channel URL = saare videos + Shorts (Shorts 9:16, videos 16:9)."
+      placeholder: "https://www.youtube.com/shorts/trAQ3z5HyUE"
+    validations:
+      required: true
+  - type: dropdown
+    id: channel
+    attributes:
+      label: Channel
+      options:
+        - DIGITAL_IMMORTALS
+        - ALLTRAINREELS
+        - BACHKE_DIKHAO
+        - CHAKRA_PUZZLE
+        - DIMAAG_LOCK
+        - EPICBHARATSAGA
+        - INDIAN_HORROR_TAPES
+        - KAALI_PEELI_CHASE
+        - LIAR_LINEUP
+        - UNPAPER_SHORT
+        - MINDNEST_EN
+        - MINDNEST_HI
+        - MINDNEST_AR
+        - MINDNEST_DE
+        - MINDNEST_ES
+        - MINDNEST_FIL
+        - MINDNEST_FR
+        - MINDNEST_JA
+        - MINDNEST_KO
+        - MINDNEST_PT
+        - MINDNEST_VI
+      default: 0
+    validations:
+      required: true
+  - type: dropdown
+    id: upload
+    attributes:
+      label: Upload
+      options:
+        - "Nahi, sirf video banao (preview)"
+        - "Haan, YouTube pe upload karo"
+      default: 0
+    validations:
+      required: true
+  - type: input
+    id: schedule
+    attributes:
+      label: Schedule (IST)
+      description: "Khali = turant publish. Channel URL pe har video 24 ghante ke gap pe."
+      placeholder: "2026-12-10 18:00"
+  - type: input
+    id: limit
+    attributes:
+      label: Kitne videos (channel URL ke liye)
+      description: "YouTube quota ~6 upload/din. Khali = 6."
+      placeholder: "6"

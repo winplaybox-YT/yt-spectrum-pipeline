@@ -1,0 +1,56 @@
+name: request
+
+# "New issue -> Spectrum video" form (.github/ISSUE_TEMPLATE/spectrum.yml): paste a YouTube URL, submit.
+# Starts repurpose.yml with the form values; that run comments its progress/result on the issue.
+# Only issues from repo owners/members/collaborators start a run (the repo is public). Uses no secrets: only GITHUB_TOKEN to dispatch.
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  actions: write
+  issues: write
+
+jobs:
+  dispatch:
+    if: >-
+      contains(github.event.issue.labels.*.name, 'spectrum') &&
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.issue.author_association)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const issue = context.payload.issue;
+            const body = issue.body || "";
+            const field = (label) => {
+              const m = body.match(new RegExp(`### ${label}[^\\n]*\\n+([\\s\\S]*?)(?=\\n### |$)`));
+              const v = (m?.[1] ?? "").trim();
+              return v === "_No response_" ? "" : v;
+            };
+            const say = (text) => github.rest.issues.createComment({ ...context.repo, issue_number: issue.number, body: text });
+            const url = field("YouTube URL");
+            const channel = field("Channel") || "DIGITAL_IMMORTALS";
+            const upload = field("Upload").startsWith("Haan");
+            const schedule = field("Schedule \\(IST\\)");
+            const limit = field("Kitne videos");
+            if (!/^https?:\/\/(www\.|m\.)?(youtube\.com|youtu\.be)\//i.test(url)) {
+              await say(`❌ YouTube URL samajh nahi aaya: \`${url || "(khali)"}\`. Naya issue banao.`);
+              return;
+            }
+            if (schedule && !/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}/.test(schedule)) {
+              await say(`❌ Schedule \`${schedule}\` galat hai. Format: \`2026-12-10 18:00\` (IST) ya khali.`);
+              return;
+            }
+            if (limit && !/^\d+$/.test(limit)) {
+              await say(`❌ Kitne videos me sirf number do (\`${limit}\`).`);
+              return;
+            }
+            const { data: repo } = await github.rest.repos.get(context.repo);
+            await github.rest.actions.createWorkflowDispatch({
+              ...context.repo,
+              workflow_id: "repurpose.yml",
+              ref: repo.default_branch,
+              inputs: { url, channel, upload: String(upload), schedule, ...(limit ? { limit } : {}), request: String(issue.number) },
+            });
+            await say(`⏳ Request mil gayi: **${channel}**, ${upload ? "YouTube upload" : "sirf preview (upload nahi)"}${schedule ? `, schedule ${schedule} IST` : ""}. Run shuru hote hi yahan link aayega.`);
