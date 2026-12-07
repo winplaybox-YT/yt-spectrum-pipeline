@@ -150,7 +150,7 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
 /* step 3 */
 .overlay { display: flex; flex-wrap: wrap; gap: 32px; }
 .controls { flex: 1 1 300px; min-width: 0; gap: 22px; border-radius: 16px; align-self: flex-start; }
-.tiles { flex: 3 1 620px; min-width: 0; display: flex; gap: 20px; flex-wrap: wrap; justify-content: center; }
+.tiles { flex: 3 1 620px; min-width: 0; display: flex; gap: 20px; flex-wrap: wrap; justify-content: center; align-content: flex-start; align-self: flex-start; }
 .tile { display: flex; flex-direction: column; gap: 10px; align-items: center; min-width: 0; }
 .group-title { font: 700 15px "Space Grotesk", sans-serif; color: var(--text); letter-spacing: 0.02em; }
 .group-title.sep { border-top: 1px solid var(--line); padding-top: 18px; }

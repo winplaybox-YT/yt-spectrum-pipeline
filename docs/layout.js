@@ -27,7 +27,7 @@ function overlayLayout(input) {
   const { ratio, position = "bottom", style = "mirror", size = "m", captions = true, captionSize = "m", captionPlacement = "below" } = input;
   const portrait = ratio === "9:16";
   const reach = REACH[style];
-  const maxBar = (portrait ? 0.085 : 0.13) * SCALE[size] * (style === "circle" && !portrait ? 0.7 : 1);
+  const maxBar = (portrait ? 0.085 : 0.13) * SCALE[size] * (style === "circle" && !portrait ? 0.9 : 1);
   const capFont = (portrait ? 0.0344 : 0.05) * CAP_SCALE[captionSize];
   const capHeight = captions ? capFont * 1.25 * (portrait ? 2 : 1.5) : 0;
   const gap = 0.012;
@@ -69,8 +69,12 @@ function scrimStops(layout, position, scrim) {
   const { top, bottom } = layout.band;
   const cl = (v) => Math.min(1, Math.max(0, Math.round(v * 1e3) / 1e3));
   const a = (k) => Math.round(scrim * k * 100) / 100;
-  if (position === "bottom") return [[cl(top - 0.12), 0], [cl(top + 0.03), a(0.85)], [cl(bottom), a(1)], [1, a(1)]];
-  return [[cl(top - 0.1), 0], [cl(top + 0.04), a(1)], [cl(bottom - 0.04), a(1)], [cl(bottom + 0.1), 0]];
+  const ramp = (y0, y1, k0, k1) => Array.from({ length: 6 }, (_, i) => {
+    const t = i / 5;
+    return [cl(y0 + (y1 - y0) * t), a(k0 + (k1 - k0) * t * t * (3 - 2 * t))];
+  });
+  if (position === "bottom") return [...ramp(top - 0.16, top + 0.03, 0, 0.85), [cl(bottom), a(1)], [1, a(1)]];
+  return [...ramp(top - 0.14, top + 0.04, 0, 1), ...ramp(bottom - 0.04, bottom + 0.14, 1, 0)];
 }
 const hex2 = (v) => Math.round(Math.min(255, Math.max(0, v))).toString(16).padStart(2, "0");
 function hslHex(h, s, l) {
@@ -100,7 +104,7 @@ function paletteFromPixels(data, channels) {
   }
   if (!count || total < count * 0.03) return GOLD;
   const hue = bins.indexOf(Math.max(...bins)) * 10 + 5;
-  return { from: hslHex(hue, 0.95, 0.68), to: hslHex((hue + 35) % 360, 0.95, 0.56) };
+  return { from: hslHex(hue, 0.95, 0.68), to: hslHex((hue + 340) % 360, 0.9, 0.55) };
 }
 function scrimFor(luminance, detail) {
   const s = 0.4 + Math.max(0, luminance - 0.25) * 0.9 + Math.min(detail, 0.25) * 0.8;
