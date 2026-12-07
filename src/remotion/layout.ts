@@ -76,7 +76,8 @@ export function overlayLayout(input: LayoutInput): OverlayLayout {
   const reach = REACH[style];
   const maxBar = (portrait ? 0.085 : 0.13) * SCALE[size] * (style === "circle" && !portrait ? 0.9 : 1);
   const capFont = (portrait ? 0.0344 : 0.05) * CAP_SCALE[captionSize];
-  const capHeight = captions ? capFont * 1.25 * (portrait ? 2 : 1.5) : 0;
+  // Room for two lines: a page whose words wrap must not spill past the safe zone.
+  const capHeight = captions ? capFont * 1.25 * 2 : 0;
   const gap = 0.012;
   let baseline = BASE[ratio][position];
   let capTop = captionPlacement === "above" ? baseline - reach.up * maxBar - gap - capHeight : baseline + (reach.down - reach.overlap) * maxBar + gap;

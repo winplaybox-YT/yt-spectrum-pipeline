@@ -87,7 +87,7 @@ async function putFile(path, content, message) {
 async function getResult(id) {
   try {
     const f = await gh(`/repos/${OWNER}/${REPO}/contents/requests/${id}/result.json?ref=${BRANCH}`);
-    return JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(f.content.replace(/\n/g, "")), (c) => c.charCodeAt(0))));
+    return cleanProgress(JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(f.content.replace(/\n/g, "")), (c) => c.charCodeAt(0)))));
   } catch (e) {
     if (e.status === 404) return null;
     throw e;
@@ -1092,10 +1092,22 @@ function progressDetail(p) {
   if (p.phase === "upload") return `${p.pct ?? 0}% upload hua`;
   return p.pct !== undefined ? `${p.pct}%${p.detail ? ` · ${esc(p.detail)}` : ""}` : esc(p.detail || "Chal raha hai…");
 }
+/** progress.json is on a public branch: keep only known phases, a 0-100 integer and a short plain-text detail. */
+function cleanProgress(p) {
+  if (!p || typeof p !== "object" || !(PHASE_KEYS.includes(p.phase) || p.phase === "done")) return null;
+  const n = Number(p.pct);
+  return {
+    phase: p.phase,
+    ...(p.pct != null && Number.isFinite(n) ? { pct: Math.round(Math.min(100, Math.max(0, n))) } : {}),
+    ...(typeof p.detail === "string" ? { detail: p.detail.slice(0, 160) } : {}),
+    ...(typeof p.at === "string" ? { at: p.at } : {}),
+    ...(typeof p.startedAt === "string" ? { startedAt: p.startedAt } : {}),
+  };
+}
 async function getProgress(id) {
   try {
     const f = await gh(`/repos/${OWNER}/${REPO}/contents/requests/${id}/progress.json?ref=${BRANCH}&t=${Date.now()}`);
-    return JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(f.content.replace(/\n/g, "")), (c) => c.charCodeAt(0))));
+    return cleanProgress(JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(f.content.replace(/\n/g, "")), (c) => c.charCodeAt(0)))));
   } catch (e) {
     if (e.status === 404) return null;
     throw e;
@@ -1154,7 +1166,7 @@ async function track(id, since, upload) {
         showProgress("queue", 50, run ? "Queue me" : "Workflow start ho raha hai…", upload);
       } else {
         const p = await getProgress(id);
-        if (p && PHASE_KEYS.includes(p.phase)) {
+        if (p) {
           const phase = p.phase === "done" ? "live" : p.phase;
           timeline(runningStages(phase, progressDetail(p)), upload);
           showProgress(phase, p.pct ?? 0, `${PHASES.find(([k]) => k === phase)[1]}${p.pct !== undefined ? ` ${p.pct}%` : ""}`, upload);
