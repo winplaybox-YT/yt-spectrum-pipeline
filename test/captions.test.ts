@@ -59,3 +59,13 @@ describe("splitLines", () => {
     expect(lines[0]!.text).toBe("दीनन के दुख,");
   });
 });
+
+describe("framedPoster", () => {
+  it("frames a wide image into 9:16 without a composite error", async () => {
+    const sharp = (await import("sharp")).default;
+    const { framedPoster } = await import("../src/imageGenerator.js");
+    const wide = await sharp({ create: { width: 2000, height: 1000, channels: 3, background: "#c84" } }).png().toBuffer();
+    const meta = await sharp(await framedPoster(wide, "9:16")).metadata();
+    expect([meta.width, meta.height]).toEqual([1080, 1920]);
+  });
+});

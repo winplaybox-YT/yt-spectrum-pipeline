@@ -29,15 +29,15 @@ export async function framedPoster(data: Buffer, ratio: AspectRatio): Promise<Bu
   // 16:9: a narrow (portrait) painting sits right of centre so the thumbnail headline block on the left stays clear.
   const narrow = ratio === "16:9" && fg.info.width < width * 0.55;
   const left = narrow ? Math.round(width * 0.96 - fg.info.width) : Math.round((width - fg.info.width) / 2);
-  const pad = 40;
-  const shadow = await sharp({ create: { width: fg.info.width + pad * 2, height: fg.info.height + pad * 2, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } })
-    .composite([{ input: { create: { width: fg.info.width, height: fg.info.height, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0.75 } } }, left: pad, top: pad }])
-    .blur(18)
+  // Full-frame shadow layer: a padded shadow box would be wider than the frame for a wide image in 9:16.
+  const shadow = await sharp({ create: { width, height, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } })
+    .composite([{ input: { create: { width: fg.info.width, height: fg.info.height, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0.75 } } }, left, top: box.top + 12 }])
     .png()
     .toBuffer();
+  const blurred = await sharp(shadow).blur(18).png().toBuffer();
   return sharp(bg)
     .composite([
-      { input: shadow, left: Math.max(0, left - pad), top: Math.max(0, box.top - pad + 12) },
+      { input: blurred, left: 0, top: 0 },
       { input: fg.data, left, top: box.top },
     ])
     .jpeg({ quality: 93, mozjpeg: true })
