@@ -53,6 +53,21 @@ function clampChars(s: string, max: number): string {
   return (sp > max * 0.6 ? cut.slice(0, sp) : cut).trim();
 }
 
+/** YouTube limits descriptions to 5000 UTF-8 bytes (Devanagari is 3 bytes per character). */
+export function clampBytes(s: string, max: number): string {
+  if (Buffer.byteLength(s) <= max) return s;
+  let out = "";
+  let bytes = 0;
+  for (const ch of s) {
+    const b = Buffer.byteLength(ch);
+    if (bytes + b > max) break;
+    out += ch;
+    bytes += b;
+  }
+  const sp = Math.max(out.lastIndexOf(" "), out.lastIndexOf("\n"));
+  return (sp > out.length * 0.6 ? out.slice(0, sp) : out).trim();
+}
+
 /** Clean tags for the Data API: <= 500 chars total where a tag with spaces counts its quotes, plus separators. */
 export function normalizeTags(tags: string[]): string[] {
   const seen = new Set<string>();
@@ -85,7 +100,7 @@ export function normalizeMetadata(raw: Partial<GeneratedMetadata>, src: SourceMe
   const cta = [cfg.CTA_TEXT, ...(cfg.CTA_LINKS?.split(/[\n,]\s*/).filter(Boolean) ?? [])].filter(Boolean).join("\n");
   if (cta && !description.includes(cta)) description = `${description}\n\n${cta}`;
   if (ratio === "9:16" && !/#shorts/i.test(description)) description = `${description}\n\n#Shorts`;
-  description = clampChars(description, LIMITS.description);
+  description = clampBytes(description, LIMITS.description);
 
   const tags = normalizeTags([...(raw.tags ?? []), ...(ratio === "9:16" ? ["shorts"] : []), ...src.tags]);
   const thumbnailHeadline = normalizeHeadline(raw.thumbnailHeadline ?? "", title.replace(/#\w+/g, "").split(/\s+/).slice(0, 4).join(" "));
