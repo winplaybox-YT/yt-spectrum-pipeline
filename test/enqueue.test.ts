@@ -28,7 +28,7 @@ describe("job record without its work files", () => {
     const orch = new PipelineOrchestrator(loadConfig({ DATA_DIR: dir, WORK_DIR: dir } as NodeJS.ProcessEnv), logger);
     const [job] = await orch.enqueue({ urls: ["https://youtu.be/aaaaaaaaaaa"], ratio: "16:9" });
     const metadata = { title: "t", description: "d", tags: [], thumbnailHeadline: "h", visualDirection: "v" };
-    for (const state of ["assets_generated", "rendered"] as const) {
+    for (const state of ["audio_ready", "assets_generated", "rendered"] as const) {
       orch.store.setState(job!.id, state, { metadata, assets: { audioPath: "/gone.mp3", posterPath: "/gone.jpg", videoPath: "/gone.mp4" } });
       const next = await (orch as unknown as { step(j: unknown, l: unknown): Promise<{ state: string; metadata: unknown }> }).step(orch.store.get(job!.id), logger);
       expect(next.state).toBe("pending");

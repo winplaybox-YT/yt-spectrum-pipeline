@@ -263,9 +263,18 @@ export class PipelineOrchestrator {
         return this.store.setState(job.id, "rendered", { assets: { ...job.assets, videoPath } });
       }
       case "rendered": {
-        if (!fileOk(job.assets.videoPath)) return this.store.setState(job.id, "pending");
-        if (!job.metadata) throw new PermanentError("metadata missing");
-        const r = await this.yt().upload({ videoPath: job.assets.videoPath, metadata: job.metadata, publishAt: job.publishAt, existingVideoId: job.youtubeVideoId, language: job.source?.language, notBefore: job.createdAt });
+        // Without the video (cache evicted) rebuild it, unless YouTube already has it: then upload() just reuses that id.
+        if (!job.metadata || (!fileOk(job.assets.videoPath) && !job.youtubeVideoId)) return this.store.setState(job.id, "pending");
+        const r = await this.yt().upload({
+          videoPath: job.assets.videoPath!,
+          metadata: job.metadata,
+          publishAt: job.publishAt,
+          existingVideoId: job.youtubeVideoId,
+          language: job.source?.language,
+          notBefore: job.createdAt,
+          // Saved before the status check, so a quota error there can't lose the id (and cause a re-upload).
+          onUploaded: (youtubeVideoId) => void this.store.update(job.id, { youtubeVideoId }),
+        });
         return this.store.setState(job.id, "uploaded", { youtubeVideoId: r.videoId, youtubeUrl: r.url, publishAt: r.publishAt ?? job.publishAt, deferredUntil: undefined, lastError: undefined });
       }
       case "uploaded": {

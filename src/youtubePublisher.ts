@@ -64,6 +64,8 @@ export interface UploadInput {
   language?: string;
   /** Only reuse a same-title upload added on/after this time (the job's creation). */
   notBefore?: string;
+  /** Called as soon as YouTube returns the new video's id. */
+  onUploaded?: (videoId: string) => void;
 }
 
 export interface UploadResult {
@@ -173,6 +175,7 @@ export class YouTubePublisher {
     }
     const videoId = res.data.id;
     if (!videoId) throw new Error("YouTube upload returned no video id");
+    input.onUploaded?.(videoId);
     this.quota.record();
     const st = (await this.yt.videos.list({ part: ["status"], id: [videoId] })).data.items?.[0]?.status;
     if (scheduled && (st?.privacyStatus !== "private" || !st?.publishAt)) throw new Error(`Uploaded ${videoId} but the schedule was not confirmed`);
