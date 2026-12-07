@@ -71,6 +71,8 @@ const schema = z.object({
   WHISPER_MODEL: z.string().default("small"),
   WHISPER_LANGUAGE: str,
   PYTHON: z.string().default("python3"),
+  // Cut a plain-background deity painting out with rembg for a haloed poster (`pip install "rembg[cpu]"`)
+  POSTER_CUTOUT: bool.default("true"),
 
   // Runtime
   WORK_DIR: z.string().default("./work"),

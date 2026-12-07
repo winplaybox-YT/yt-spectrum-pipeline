@@ -1,5 +1,10 @@
 import fs from "node:fs";
 import crypto from "node:crypto";
+import os from "node:os";
+import path from "node:path";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { fileURLToPath } from "node:url";
 import sharp from "sharp";
 import type { Config } from "./config.js";
 import type { Logger } from "./logger.js";
@@ -12,6 +17,9 @@ import { THUMBNAIL_DIMENSIONS, VIDEO_DIMENSIONS, type AspectRatio, type Generate
 
 const NO_TEXT =
   "Absolutely no text, letters, numbers, captions, typography, signatures, logos, watermarks, borders, frames or UI elements anywhere in the image.";
+
+const run = promisify(execFile);
+const CUTOUT_SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "scripts", "cutout.py");
 
 const isQuota = (err: unknown) => err instanceof HttpError && err.status === 429;
 
@@ -40,6 +48,55 @@ export async function framedPoster(data: Buffer, ratio: AspectRatio): Promise<Bu
       { input: blurred, left: 0, top: 0 },
       { input: fg.data, left, top: box.top },
     ])
+    .jpeg({ quality: 93, mozjpeg: true })
+    .toBuffer();
+}
+
+/** True when the painting sits on a plain backdrop (about two thirds of the border one colour), so a cut-out loses nothing. */
+export async function hasPlainBackground(data: Buffer): Promise<boolean> {
+  const n = 48;
+  const { data: px } = await sharp(data).removeAlpha().resize(n, n, { fit: "fill" }).raw().toBuffer({ resolveWithObject: true });
+  const border: number[][] = [];
+  for (let y = 0; y < n; y++)
+    for (let x = 0; x < n; x++)
+      if (x < 2 || y < 2 || x >= n - 2 || y >= n - 2) border.push([px[(y * n + x) * 3]!, px[(y * n + x) * 3 + 1]!, px[(y * n + x) * 3 + 2]!]);
+  const median = [0, 1, 2].map((c) => border.map((p) => p[c]!).sort((a, b) => a - b)[border.length >> 1]!);
+  const close = border.filter((p) => Math.hypot(p[0]! - median[0]!, p[1]! - median[1]!, p[2]! - median[2]!) < 40).length;
+  return close / border.length >= 0.65;
+}
+
+/**
+ * MindNest-style layered poster from a transparent cut-out: dark backdrop tinted with the artwork's colours,
+ * a golden halo and rim glow behind the deity, the deity large in the upper area (spectrum + captions below).
+ */
+export async function haloPoster(cut: Buffer, ratio: AspectRatio): Promise<Buffer> {
+  const { width, height } = VIDEO_DIMENSIONS[ratio];
+  // The cut-out is trimmed tight, so leave room for the video's Ken Burns zoom (up to ~1.18x about 50%/45% plus drift).
+  const box = ratio === "9:16" ? { w: Math.round(width * 0.82), h: Math.round(height * 0.47), top: Math.round(height * 0.085) } : { w: Math.round(width * 0.76), h: Math.round(height * 0.5), top: Math.round(height * 0.085) };
+  const fg = await sharp(cut).resize(box.w, box.h, { fit: "inside" }).png().toBuffer({ resolveWithObject: true });
+  const narrow = ratio === "16:9" && fg.info.width < width * 0.55;
+  const left = narrow ? Math.round(width * 0.88 - fg.info.width) : Math.round((width - fg.info.width) / 2);
+  const cx = left + fg.info.width / 2;
+  const cy = box.top + fg.info.height * 0.45;
+  const r = Math.max(fg.info.width, fg.info.height) * 0.62;
+
+  const tint = await sharp(cut).flatten({ background: "#120a1c" }).resize(width, height, { fit: "cover" }).blur(60).modulate({ brightness: 0.45, saturation: 1.3 }).toBuffer();
+  const halo = Buffer.from(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><defs>` +
+      `<radialGradient id="h" cx="${cx}" cy="${cy}" r="${r}" gradientUnits="userSpaceOnUse">` +
+      `<stop offset="0" stop-color="#ffd27a" stop-opacity="0.85"/><stop offset="0.45" stop-color="#ff9e3d" stop-opacity="0.35"/>` +
+      `<stop offset="1" stop-color="#ff7a1a" stop-opacity="0"/></radialGradient>` +
+      `<linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop offset="0.5" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity="0.7"/></linearGradient>` +
+      `</defs><rect width="100%" height="100%" fill="url(#h)"/><rect width="100%" height="100%" fill="url(#s)"/></svg>`,
+  );
+  const placed = await sharp({ create: { width, height, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } })
+    .composite([{ input: fg.data, left, top: box.top }])
+    .png()
+    .toBuffer();
+  const rimAlpha = await sharp(placed).extractChannel(3).blur(24).linear(1.4, 0).png().toBuffer();
+  const rim = await sharp({ create: { width, height, channels: 3, background: { r: 255, g: 214, b: 120 } } }).joinChannel(rimAlpha).png().toBuffer();
+  return sharp(tint)
+    .composite([{ input: halo }, { input: rim }, { input: placed }])
     .jpeg({ quality: 93, mozjpeg: true })
     .toBuffer();
 }
@@ -91,13 +148,33 @@ export class ImageGenerator {
         })
       : null;
     if (hit) {
-      await framedPoster(hit.data, ratio).then((b) => fs.writeFileSync(outPath, b));
-      this.log.info({ image: hit.image.title, license: hit.image.license }, "poster from Wikimedia Commons");
-      return { path: outPath, credit: creditLine(hit.image) };
+      const cut = await this.cutout(hit.data);
+      await (cut ? haloPoster(cut, ratio) : framedPoster(hit.data, ratio)).then((b) => fs.writeFileSync(outPath, b));
+      this.log.info({ image: hit.image.title, license: hit.image.license, cutout: !!cut }, "poster from Wikimedia Commons");
+      // CC BY(-SA) asks for changes to be indicated.
+      return { path: outPath, credit: cut ? `${creditLine(hit.image)}, background removed` : creditLine(hit.image) };
     }
     this.log.warn({ subject: meta.subject }, "no free image of the subject; using procedural artwork");
     await sharp(await proceduralArt(seed, ratio)).jpeg({ quality: 93, mozjpeg: true }).toFile(outPath);
     return { path: outPath };
+  }
+
+  /** Deity cut out of its plain backdrop with rembg (free, local); null keeps the framed painting. */
+  private async cutout(data: Buffer): Promise<Buffer | null> {
+    if (!this.cfg.POSTER_CUTOUT || !(await hasPlainBackground(data))) return null;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cutout-"));
+    try {
+      const src = path.join(dir, "in.png");
+      const dst = path.join(dir, "out.png");
+      await sharp(data).resize(2000, 2000, { fit: "inside", withoutEnlargement: true }).png().toFile(src);
+      await run(this.cfg.PYTHON, [CUTOUT_SCRIPT, src, dst], { timeout: 10 * 60_000 });
+      return fs.readFileSync(dst);
+    } catch (err) {
+      this.log.warn({ err: String(err).slice(0, 500) }, "cut-out failed; using the framed painting");
+      return null;
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   }
 
   /** Image 2: thumbnail = separate high-contrast base + headline overlay rendered by Remotion (crisp fonts, Devanagari OK). */
