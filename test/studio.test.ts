@@ -163,6 +163,21 @@ describe("auto slots for a batch", () => {
     const [moved] = await orch.enqueue({ urls: ["https://youtu.be/aaaaaaaaaaa"], ratio: "16:9", schedule: "auto" });
     expect(Date.parse(moved!.publishAt!)).toBeGreaterThan(b!);
   });
+  it("a video already published immediately takes no slot", async () => {
+    const dir = tmp("sts-");
+    const orch = new PipelineOrchestrator(loadConfig({ DATA_DIR: dir, WORK_DIR: dir } as NodeJS.ProcessEnv), logger);
+    const [old] = await orch.enqueue({ urls: ["https://youtu.be/aaaaaaaaaaa"], ratio: "16:9" });
+    orch.store.setState(old!.id, "published", { youtubeVideoId: "vid" });
+    const [first] = await orch.enqueue({ urls: ["https://youtu.be/bbbbbbbbbbb"], ratio: "16:9", schedule: "auto" });
+    const dir2 = tmp("sts-");
+    const fresh = new PipelineOrchestrator(loadConfig({ DATA_DIR: dir2, WORK_DIR: dir2 } as NodeJS.ProcessEnv), logger);
+    const [ref] = await fresh.enqueue({ urls: ["https://youtu.be/bbbbbbbbbbb"], ratio: "16:9", schedule: "auto" });
+    const [pub, next] = await orch.enqueue({ urls: ["https://youtu.be/aaaaaaaaaaa", "https://youtu.be/ccccccccccc"], ratio: "16:9", schedule: "auto" });
+    expect(first!.publishAt).toBe(ref!.publishAt);
+    expect(pub!.publishAt).toBeUndefined();
+    const { nextSlot } = await import("../src/lib/time.js");
+    expect(next!.publishAt).toBe(nextSlot([first!.publishAt!], Date.now(), "Asia/Kolkata"));
+  });
 });
 
 describe("studio result on the public branch", () => {

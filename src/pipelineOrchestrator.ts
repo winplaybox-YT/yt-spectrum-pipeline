@@ -121,11 +121,13 @@ export class PipelineOrchestrator {
       const known = this.store.get(idempotencyKey(it.videoId, ratio).slice(0, 16));
       if (!known && req.limit !== undefined && slot >= req.limit) continue;
       // An auto slot that has (nearly) passed is useless for a job not uploaded yet: pick the next free one.
-      const keep = known?.publishAt && (known.youtubeVideoId || Date.parse(known.publishAt) > Date.now() + 30 * 60_000) ? known.publishAt : undefined;
+      // Already on YouTube: its publish time is fixed (or it went out immediately), so it takes no new slot.
+      const settled = !!known?.youtubeVideoId;
+      const keep = known?.publishAt && (settled || Date.parse(known.publishAt) > Date.now() + 30 * 60_000) ? known.publishAt : undefined;
       const publishAt = auto
-        ? keep ?? nextSlot(taken, Date.now(), tz)
+        ? settled ? keep : keep ?? nextSlot(taken, Date.now(), tz)
         : firstAt !== undefined ? new Date(firstAt + gap * slot).toISOString().replace(/\.\d{3}Z$/, "Z") : undefined;
-      if (auto && !keep) taken.push(publishAt!);
+      if (auto && !settled && !keep) taken.push(publishAt!);
       let { job, created } = this.store.createOrGet({ videoId: it.videoId, sourceUrl: it.url, ratio, publishAt, options });
       if (created) slot++;
       else if (job.options.upload !== options.upload && !job.youtubeVideoId) job = this.store.update(job.id, { options: { ...job.options, upload: options.upload } });
