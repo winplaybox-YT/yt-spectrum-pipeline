@@ -45,3 +45,23 @@ describe("geminiGenerate", () => {
     ).rejects.toMatchObject({ status: 400 });
   });
 });
+
+describe("geminiGenerate discovery", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
+
+  it("retries model discovery after a failed ListModels", async () => {
+    let listCalls = 0;
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (url.includes("/models?")) {
+        listCalls++;
+        return listCalls === 1 ? json(500, { error: { message: "boom" } }) : json(200, { models: [m("gemini-3.8-flash-lite")] });
+      }
+      if (url.includes("gemini-3.8-flash:")) return json(503, { error: { message: "high demand" } });
+      return json(200, { ok: true });
+    });
+    const opts = { key: "k3", primary: "gemini-3.8-flash", kind: "text" as const, body: {}, what: "t", timeoutMs: 1000 };
+    await expect(geminiGenerate(opts)).rejects.toMatchObject({ status: 503 });
+    await expect(geminiGenerate<{ ok: boolean }>(opts)).resolves.toEqual({ ok: true });
+  });
+});

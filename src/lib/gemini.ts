@@ -35,7 +35,10 @@ async function listModels(key: string, kind: ModelKind): Promise<string[]> {
     p = fetchWithTimeout(`${API}/models?pageSize=1000`, { headers: { "x-goog-api-key": key }, timeoutMs: 30_000 })
       .then((r) => jsonOrThrow<{ models?: ListedModel[] }>(r, "Gemini ListModels"))
       .then((b) => pickModels(b.models ?? [], kind))
-      .catch(() => []);
+      .catch(() => {
+        discovered.delete(cacheKey);
+        return [];
+      });
     discovered.set(cacheKey, p);
   }
   return p;
