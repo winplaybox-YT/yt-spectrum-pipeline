@@ -75,6 +75,8 @@ async function main() {
       const orch = new PipelineOrchestrator(cfg, logger);
       const jobs = await orch.enqueue(req);
       logger.info({ jobs: jobs.length }, "jobs queued");
+      // Lets the workflow report only this request's jobs (the store also holds the channel's earlier ones).
+      if (process.env.RUN_JOBS_FILE) fs.writeFileSync(process.env.RUN_JOBS_FILE, JSON.stringify(jobs.map((j) => j.id)));
       const done = await orch.drain(jobs.map((j) => j.id));
       const all = jobs.map((j) => done.find((d) => d.id === j.id) ?? orch.store.get(j.id) ?? j);
       console.table(all.map((j) => ({ id: j.id, state: j.state, ratio: j.ratio, publishAt: j.publishAt ?? "now", youtube: j.youtubeUrl ?? "", video: j.assets.videoPath ?? "", note: j.lastError ?? "" })));

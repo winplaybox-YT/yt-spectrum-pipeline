@@ -96,6 +96,7 @@ jobs:
     timeout-minutes: 340
     env:
       DATA_DIR: ${{ github.workspace }}/spectrum-data
+      RUN_JOBS_FILE: ${{ github.workspace }}/run-jobs.json
       WORK_DIR: ${{ github.workspace }}/spectrum-work
       LLM_PROVIDER: gemini
       # commons = free Wikimedia Commons painting of the song's deity (no image quota/billing needed)
@@ -225,7 +226,9 @@ jobs:
             const fs = require("fs");
             const path = require("path");
             const dir = path.join(process.env.DATA_DIR, "jobs");
-            const jobs = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith(".json")).map((f) => JSON.parse(fs.readFileSync(path.join(dir, f), "utf8"))) : [];
+            // Only this request's jobs: the store also holds the channel's earlier ones (cache / spectrum-state branch).
+            const ids = fs.existsSync(process.env.RUN_JOBS_FILE) ? JSON.parse(fs.readFileSync(process.env.RUN_JOBS_FILE, "utf8")) : [];
+            const jobs = ids.map((id) => path.join(dir, `${id}.json`)).filter((f) => fs.existsSync(f)).map((f) => JSON.parse(fs.readFileSync(f, "utf8")));
             const run = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
             const upload = process.env.IN_UPLOAD === "true";
             const ok = process.env.OUTCOME === "success";
