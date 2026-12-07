@@ -47,8 +47,9 @@ export function startServer(cfg: Config, orch: PipelineOrchestrator, log: Logger
   const kick = (ids: string[]) => void orch.drain(ids).catch((err) => log.error({ err: String(err) }, "background drain failed"));
 
   const server = http.createServer(async (req, res) => {
-    const url = new URL(req.url ?? "/", "http://localhost");
+    let url = new URL("http://localhost/");
     try {
+      url = new URL(req.url ?? "/", "http://localhost");
       if (req.method === "GET" && url.pathname === "/health") return send(res, 200, { ok: true });
 
       if (req.method === "POST" && url.pathname === "/webhooks/ingest") {
