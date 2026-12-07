@@ -212,7 +212,8 @@ export class PipelineOrchestrator {
         return this.store.setState(job.id, "audio_ready", { source, assets: { ...job.assets, audioPath }, audioDurationSec });
       }
       case "audio_ready": {
-        if (!job.source) throw new PermanentError("source metadata missing");
+        // A slim record from the state branch (cache evicted) has neither: fetch them again.
+        if (!job.source || !fileOk(job.assets.audioPath, 1024)) return this.store.setState(job.id, "pending");
         const source = job.source;
         let metadata = job.metadata ?? (await this.meta.generate(source, job.ratio));
         job = this.store.update(job.id, { metadata });
