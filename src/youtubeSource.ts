@@ -94,13 +94,14 @@ export class YouTubeSource {
   async listChannel(ref: Extract<SourceRef, { kind: "channel" }>, include: IncludeFilter = "all", limit?: number): Promise<ListedVideo[]> {
     const channelId = await this.resolveChannelId(ref);
     const uploads = `UU${channelId.slice(2)}`;
-    const shortIds = new Set(await this.playlistIds(`UUSH${channelId.slice(2)}`).catch(() => [] as string[]));
+    const shortsList = await this.playlistIds(`UUSH${channelId.slice(2)}`).catch(() => undefined);
+    const shortIds = new Set(shortsList ?? []);
     const ids = await this.playlistIds(uploads);
     const details = await this.videoDetails(ids);
     const out: ListedVideo[] = [];
     for (const d of details) {
       if (d.liveBroadcastContent && d.liveBroadcastContent !== "none") continue;
-      const isShortVideo = shortIds.size ? shortIds.has(d.videoId) : (d.durationSec ?? 999) <= 60;
+      const isShortVideo = shortsList ? shortIds.has(d.videoId) : await isShort(d.videoId, d.durationSec);
       if (include === "shorts" && !isShortVideo) continue;
       if (include === "videos" && isShortVideo) continue;
       out.push({ videoId: d.videoId, url: videoUrl(d.videoId, isShortVideo), title: d.title, isShort: isShortVideo, durationSec: d.durationSec, publishedAt: d.publishedAt });
