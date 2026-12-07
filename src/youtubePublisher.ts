@@ -62,6 +62,8 @@ export interface UploadInput {
   publishAt?: string;
   existingVideoId?: string;
   language?: string;
+  /** Only reuse a same-title upload added on/after this time (the job's creation). */
+  notBefore?: string;
 }
 
 export interface UploadResult {
@@ -101,7 +103,10 @@ export class YouTubePublisher {
     const uploads = me?.contentDetails?.relatedPlaylists?.uploads;
     if (!uploads) return undefined;
     const recent = await this.yt.playlistItems.list({ part: ["snippet"], playlistId: uploads, maxResults: 50 });
-    return recent.data.items?.find((i) => i.snippet?.title === input.metadata.title)?.snippet?.resourceId?.videoId ?? undefined;
+    const after = input.notBefore ? Date.parse(input.notBefore) : 0;
+    return (
+      recent.data.items?.find((i) => i.snippet?.title === input.metadata.title && Date.parse(i.snippet?.publishedAt ?? "") >= after)?.snippet?.resourceId?.videoId ?? undefined
+    );
   }
 
   async upload(input: UploadInput): Promise<UploadResult> {

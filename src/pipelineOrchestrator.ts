@@ -230,7 +230,7 @@ export class PipelineOrchestrator {
       }
       case "rendered": {
         if (!job.metadata || !fileOk(job.assets.videoPath)) throw new PermanentError("rendered video missing");
-        const r = await this.yt().upload({ videoPath: job.assets.videoPath, metadata: job.metadata, publishAt: job.publishAt, existingVideoId: job.youtubeVideoId, language: job.source?.language });
+        const r = await this.yt().upload({ videoPath: job.assets.videoPath, metadata: job.metadata, publishAt: job.publishAt, existingVideoId: job.youtubeVideoId, language: job.source?.language, notBefore: job.createdAt });
         return this.store.setState(job.id, "uploaded", { youtubeVideoId: r.videoId, youtubeUrl: r.url, publishAt: r.publishAt ?? job.publishAt, deferredUntil: undefined, lastError: undefined });
       }
       case "uploaded": {
