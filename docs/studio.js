@@ -87,7 +87,7 @@ async function putFile(path, content, message) {
 async function getResult(id) {
   try {
     const f = await gh(`/repos/${OWNER}/${REPO}/contents/requests/${id}/result.json?ref=${BRANCH}`);
-    return cleanProgress(JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(f.content.replace(/\n/g, "")), (c) => c.charCodeAt(0)))));
+    return JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(f.content.replace(/\n/g, "")), (c) => c.charCodeAt(0))));
   } catch (e) {
     if (e.status === 404) return null;
     throw e;
