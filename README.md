@@ -43,9 +43,9 @@ Fill in `.env`:
 | `YOUTUBE_API_KEY` | Optional; used for reading source channels. Without it the OAuth client is used |
 | `API_TOKEN`, `WEBHOOK_SECRET` | Any random strings, only for `serve` |
 
-**Free poster art (`IMAGE_PROVIDER=commons`, default):** the subject's best freely licensed painting from Wikimedia Commons (CC0 / public domain / CC BY(-SA); NC/ND skipped). Off-topic hits are rejected, paintings beat temple photos, and Gemini's free text model (vision) picks the candidate without text/watermarks. The full image sits in the upper part over a blurred copy, and the credit line is appended to the description. `gemini`/`openai` = AI art (needs image quota), falling back to Commons on quota errors.
+**Free poster art (`IMAGE_PROVIDER=commons`, default):** the subject's best freely licensed painting from Wikimedia Commons (CC0 / public domain / CC BY(-SA); NC/ND skipped). Off-topic hits are rejected, paintings beat temple photos, and Gemini's free text model (vision) picks the candidate without text/watermarks. When the painting has a plain backdrop (`POSTER_CUTOUT=true`, needs `rembg` from `requirements.txt`), the deity is cut out MindNest-style and placed large with a golden halo and rim glow; otherwise the full image sits in the upper part over a blurred copy. The credit line is appended to the description. `gemini`/`openai` = AI art (needs image quota), falling back to Commons on quota errors.
 
-**Captions (`CAPTIONS=true`):** needs `pip install -r requirements.txt` (`faster-whisper`). Runs without VAD (VAD drops sung vocals) and filters by confidence; karaoke lines render between the spectrum and the Shorts/player UI. Without Python/faster-whisper the video renders without captions. `WHISPER_MODEL` (`small` default), `WHISPER_LANGUAGE` (e.g. `hi`).
+**Captions (`CAPTIONS=true`):** needs `pip install -r requirements.txt` (`faster-whisper`; also installs `rembg` for poster cut-outs). Runs without VAD (VAD drops sung vocals) and filters by confidence; karaoke lines render between the spectrum and the Shorts/player UI. Without Python/faster-whisper the video renders without captions. `WHISPER_MODEL` (`small` default), `WHISPER_LANGUAGE` (e.g. `hi`).
 
 Custom thumbnails require a phone-verified channel; otherwise the video still uploads and the job notes the thumbnail error.
 

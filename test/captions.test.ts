@@ -69,3 +69,29 @@ describe("framedPoster", () => {
     expect([meta.width, meta.height]).toEqual([1080, 1920]);
   });
 });
+
+describe("deity cut-out poster", () => {
+  it("detects a plain backdrop but not a busy scene", async () => {
+    const sharp = (await import("sharp")).default;
+    const { hasPlainBackground } = await import("../src/imageGenerator.js");
+    const plain = await sharp({ create: { width: 600, height: 800, channels: 3, background: "#fff" } })
+      .composite([{ input: { create: { width: 300, height: 500, channels: 3, background: "#a52" } }, left: 150, top: 150 }])
+      .png()
+      .toBuffer();
+    const noise = Buffer.alloc(64 * 64 * 3);
+    for (let i = 0; i < noise.length; i++) noise[i] = (i * 7919) % 256;
+    const busy = await sharp(noise, { raw: { width: 64, height: 64, channels: 3 } }).png().toBuffer();
+    expect(await hasPlainBackground(plain)).toBe(true);
+    expect(await hasPlainBackground(busy)).toBe(false);
+  });
+
+  it("renders a haloed poster at the video size for both ratios", async () => {
+    const sharp = (await import("sharp")).default;
+    const { haloPoster } = await import("../src/imageGenerator.js");
+    const cut = await sharp({ create: { width: 500, height: 700, channels: 4, background: { r: 200, g: 120, b: 40, alpha: 1 } } }).png().toBuffer();
+    for (const [ratio, size] of [["9:16", [1080, 1920]], ["16:9", [1920, 1080]]] as const) {
+      const meta = await sharp(await haloPoster(cut, ratio)).metadata();
+      expect([meta.width, meta.height]).toEqual(size);
+    }
+  });
+});
