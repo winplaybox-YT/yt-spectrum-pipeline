@@ -22,3 +22,13 @@ describe("metadata normalization", () => {
   it("falls back for empty headlines", () => expect(normalizeHeadline("", "Big Idea Here")).toBe("Big Idea Here"));
   it("parses fenced JSON", () => expect(parseJsonLoose('```json\n{"title":"T"}\n```').title).toBe("T"));
 });
+
+describe("clampBytes", () => {
+  it("keeps Devanagari descriptions within 5000 UTF-8 bytes", async () => {
+    const { clampBytes } = await import("../src/metadataGenerator.js");
+    const s = "नमस्ते दुनिया ".repeat(600);
+    const out = clampBytes(s, 5000);
+    expect(Buffer.byteLength(out)).toBeLessThanOrEqual(5000);
+    expect(out.length).toBeGreaterThan(1000);
+  });
+});
