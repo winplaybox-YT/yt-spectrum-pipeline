@@ -237,6 +237,7 @@ jobs:
           name: spectrum-renders
           path: |
             ${{ github.workspace }}/spectrum-work/**/*.mp4
+            ${{ github.workspace }}/spectrum-work/**/*.mp3
             ${{ github.workspace }}/spectrum-work/**/*.jpg
             ${{ github.workspace }}/spectrum-work/**/*.png
             ${{ github.workspace }}/spectrum-work/**/captions.json
