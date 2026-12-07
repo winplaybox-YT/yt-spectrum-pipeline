@@ -1064,12 +1064,12 @@ function overall(phase, pct, upload) {
   const before = w.slice(0, Math.max(0, i)).reduce((a, b) => a + b, 0);
   return Math.min(100, ((before + (w[i] || 0) * ((pct ?? 0) / 100)) / total) * 100);
 }
-const live = { since: 0, phase: "", phaseAt: 0, pct: 0, label: "", timer: 0 };
+const live = { since: 0, phase: "", phaseAt: 0, pct0: 0, pct: 0, label: "", timer: 0 };
 function showProgress(phase, pct, label, upload, cls = "") {
   const box = $("progress");
   box.classList.remove("hidden");
   box.className = `progress ${cls}`;
-  if (phase !== live.phase) (live.phase = phase), (live.phaseAt = Date.now());
+  if (phase !== live.phase) (live.phase = phase), (live.phaseAt = Date.now()), (live.pct0 = pct ?? 0);
   live.pct = pct;
   live.label = label;
   const all = cls === "done" ? 100 : overall(phase, pct, upload);
@@ -1083,7 +1083,9 @@ function tickElapsed() {
   if (!live.since) return;
   const el = Date.now() - live.since;
   let eta = "";
-  if (live.phase === "render" && live.pct >= 5 && live.pct < 100) eta = ` · render ~${mmss(((Date.now() - live.phaseAt) / live.pct) * (100 - live.pct))} baaki`;
+  // Rate from what this page has seen, so opening the page mid-render doesn't give a near-zero ETA.
+  const done = live.pct - live.pct0;
+  if (live.phase === "render" && done >= 3 && live.pct < 100) eta = ` · render ~${mmss(((Date.now() - live.phaseAt) / done) * (100 - live.pct))} baaki`;
   $("pElapsed").textContent = `${$("progress").classList.contains("done") || $("progress").classList.contains("fail") ? "Kul samay" : "Chal raha hai"} ${mmss(el)}${eta}`;
 }
 function progressDetail(p) {
