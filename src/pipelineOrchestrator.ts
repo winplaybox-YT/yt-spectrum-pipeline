@@ -4,9 +4,10 @@ import type { Config } from "./config.js";
 import { logger as rootLogger, type Logger } from "./logger.js";
 import { ensureDir, fileOk } from "./lib/fsx.js";
 import { PermanentError, sleep, withRetry } from "./lib/retry.js";
-import { parseInterval, toUtcIso } from "./lib/time.js";
+import { nextSlot, parseInterval, toUtcIso } from "./lib/time.js";
 import { ImageGenerator } from "./imageGenerator.js";
-import { LIMITS, MetadataGenerator, clampBytes } from "./metadataGenerator.js";
+import { LIMITS, MetadataGenerator, clampBytes, normalizeTags } from "./metadataGenerator.js";
+import { fitUserPoster, fitUserThumbnail, measureContrast } from "./studio.js";
 
 import { CaptionGenerator } from "./captions.js";
 import { OvdClient } from "./ovdClient.js";
@@ -14,11 +15,31 @@ import { probeDurationSeconds, renderVideo } from "./remotion/renderVideo.js";
 import { JobStore, idempotencyKey, type JobOptions, type StoredJob } from "./jobStore.js";
 import { QuotaDeferredError, YouTubePublisher } from "./youtubePublisher.js";
 import { YouTubeSource, isShort, parseYouTubeUrl, videoUrl, type IncludeFilter } from "./youtubeSource.js";
-import type { AspectRatio, CaptionSegment, JobState, RatioOption } from "./types.js";
+import type { AspectRatio, CaptionSegment, GeneratedMetadata, JobState, RatioOption, StudioOptions } from "./types.js";
 
 /** Appends the artwork credit, shortening the description (not the credit) to fit YouTube's byte limit. */
 export const withCredit = (description: string, credit: string) =>
   `${clampBytes(description, LIMITS.description - Buffer.byteLength(credit) - 2).trimEnd()}\n\n${credit}`;
+
+/** Studio choices win over the generated title/description/tags. */
+export function applyStudioMetadata(meta: GeneratedMetadata, studio?: StudioOptions): GeneratedMetadata {
+  if (!studio) return meta;
+  return {
+    ...meta,
+    ...(studio.title ? { title: studio.title.slice(0, LIMITS.title) } : {}),
+    ...(studio.description ? { description: clampBytes(studio.description, LIMITS.description) } : {}),
+    ...(studio.tags?.length ? { tags: normalizeTags(studio.tags) } : {}),
+  };
+}
+
+const USER_IMAGE = /^user-(poster|thumbnail)\.(jpe?g|png|webp)$/i;
+
+export interface StudioInput {
+  options: StudioOptions;
+  /** The user's own images; each one replaces the generated poster / thumbnail. */
+  posterFile?: string;
+  thumbnailFile?: string;
+}
 
 export interface EnqueueRequest {
   /** One or more video / Shorts / channel / playlist URLs. */
@@ -35,6 +56,8 @@ export interface EnqueueRequest {
   audioFile?: string;
   /** Source title when using --audio-file without OVD/YouTube access. */
   title?: string;
+  /** Song to Short Studio request (single video). */
+  studio?: StudioInput;
 }
 
 const NEXT: Partial<Record<JobState, JobState>> = { pending: "audio_ready", audio_ready: "assets_generated", assets_generated: "rendered", rendered: "uploaded" };
@@ -84,8 +107,11 @@ export class PipelineOrchestrator {
         items.push(...listed.map((v) => ({ videoId: v.videoId, url: v.url, isShort: v.isShort })));
       }
     }
-    const firstAt = req.schedule ? Date.parse(toUtcIso(req.schedule, tz)) : undefined;
     const gap = parseInterval(req.interval ?? "24h");
+    // "auto" = the next free daily slot after this store's latest future schedule.
+    const firstAt = req.schedule === "auto"
+      ? Date.parse(nextSlot(this.store.list().map((j) => j.publishAt).filter((p): p is string => !!p), Date.now(), tz, gap))
+      : req.schedule ? Date.parse(toUtcIso(req.schedule, tz)) : undefined;
     const options: JobOptions = { upload: req.upload !== false, audioFile: req.audioFile, title: req.title };
     const jobs: StoredJob[] = [];
     // `limit` caps NEW jobs, so re-running the same channel URL continues with the next videos (and resumes/retries known ones).
@@ -98,9 +124,37 @@ export class PipelineOrchestrator {
       let { job, created } = this.store.createOrGet({ videoId: it.videoId, sourceUrl: it.url, ratio, publishAt, options });
       if (created) slot++;
       else if (job.options.upload !== options.upload && !job.youtubeVideoId) job = this.store.update(job.id, { options: { ...job.options, upload: options.upload } });
+      if (req.studio) job = this.applyStudio(job, req.studio, publishAt);
       jobs.push(job.state === "failed" ? this.retry(job.id) : job);
     }
     return jobs;
+  }
+
+  /**
+   * Attach a studio request to a job: copy the user's images into its work dir and, unless it is already on YouTube,
+   * drop the generated poster/thumbnail/video so they are rebuilt with the new choices.
+   */
+  applyStudio(job: StoredJob, studio: StudioInput, publishAt?: string): StoredJob {
+    if (job.youtubeVideoId) {
+      this.log.warn({ jobId: job.id, youtube: job.youtubeUrl }, "already uploaded; studio choices not applied");
+      return job;
+    }
+    // Re-run of the same request (e.g. after a quota pause): keep what was already built.
+    if (studio.options.request && job.options.studio?.request === studio.options.request) return job;
+    const dir = this.workDir(job);
+    for (const f of fs.readdirSync(dir)) if (USER_IMAGE.test(f)) fs.rmSync(path.join(dir, f), { force: true });
+    if (studio.posterFile) fs.copyFileSync(studio.posterFile, path.join(dir, `user-poster${path.extname(studio.posterFile).toLowerCase()}`));
+    if (studio.thumbnailFile) fs.copyFileSync(studio.thumbnailFile, path.join(dir, `user-thumbnail${path.extname(studio.thumbnailFile).toLowerCase()}`));
+    for (const f of ["poster.jpg", "poster-credit.txt", "thumbnail-base.jpg", "thumbnail.jpg", "video.mp4"]) fs.rmSync(path.join(dir, f), { force: true });
+    const options = { ...job.options, studio: { ...studio.options, userPoster: !!studio.posterFile, userThumbnail: !!studio.thumbnailFile } };
+    const state: JobState = job.state === "pending" || !job.source ? "pending" : "audio_ready";
+    const assets = { ...job.assets, posterPath: undefined, thumbnailBasePath: undefined, thumbnailPath: undefined, videoPath: undefined, imageCredit: undefined };
+    return this.store.setState(job.id, state, { options, assets, metadata: undefined, failedStage: undefined, lastError: undefined, publishAt: publishAt ?? job.publishAt });
+  }
+
+  private userImage(dir: string, kind: "poster" | "thumbnail"): string | undefined {
+    const f = fs.readdirSync(dir).find((n) => USER_IMAGE.test(n) && n.toLowerCase().startsWith(`user-${kind}.`));
+    return f ? path.join(dir, f) : undefined;
   }
 
   /** Re-run a failed job from the stage that failed. */
@@ -215,10 +269,11 @@ export class PipelineOrchestrator {
         // A slim record from the state branch (cache evicted) has neither: fetch them again.
         if (!job.source || !fileOk(job.assets.audioPath)) return this.store.setState(job.id, "pending");
         const source = job.source;
-        let metadata = job.metadata ?? (await this.meta.generate(source, job.ratio));
+        const studio = job.options.studio;
+        let metadata = applyStudioMetadata(job.metadata ?? (await this.meta.generate(source, job.ratio)), studio);
         job = this.store.update(job.id, { metadata });
         const captionsPath = path.join(dir, "captions.json");
-        if (this.cfg.CAPTIONS && job.assets.audioPath && !fileOk(captionsPath, 2)) {
+        if (this.cfg.CAPTIONS && studio?.captions !== false && job.assets.audioPath && !fileOk(captionsPath, 2)) {
           const segments = await this.captions.generate(job.assets.audioPath, captionsPath, source);
           if (segments) job = this.store.update(job.id, { assets: { ...job.assets, captionsPath } });
         }
@@ -227,7 +282,13 @@ export class PipelineOrchestrator {
         const thumbnailPath = path.join(dir, "thumbnail.jpg");
         // The credit lives next to the poster, so a job file recreated over a kept work dir still credits the artwork.
         const creditPath = path.join(dir, "poster-credit.txt");
-        if (!fileOk(posterPath)) {
+        const userPoster = studio?.userPoster ? this.userImage(dir, "poster") : undefined;
+        const userThumbnail = studio?.userThumbnail ? this.userImage(dir, "thumbnail") : undefined;
+        if (!fileOk(posterPath) && userPoster) {
+          await fitUserPoster(userPoster, job.ratio, posterPath);
+          fs.rmSync(creditPath, { force: true });
+          log.info("poster from the user's upload");
+        } else if (!fileOk(posterPath)) {
           const { credit } = await this.images.poster(metadata, job.ratio, job.idempotencyKey, posterPath);
           if (credit) fs.writeFileSync(creditPath, credit);
           else fs.rmSync(creditPath, { force: true });
@@ -237,7 +298,10 @@ export class PipelineOrchestrator {
           metadata = { ...metadata, description: withCredit(metadata.description, credit) };
           job = this.store.update(job.id, { metadata, assets: { ...job.assets, imageCredit: credit } });
         }
-        if (!fileOk(thumbnailPath)) await this.images.thumbnail(metadata, job.ratio, job.idempotencyKey, posterPath, thumbnailBasePath, thumbnailPath, job.id);
+        if (!fileOk(thumbnailPath) && userThumbnail) {
+          await fitUserThumbnail(userThumbnail, job.ratio, thumbnailPath);
+          log.info("thumbnail from the user's upload");
+        } else if (!fileOk(thumbnailPath)) await this.images.thumbnail(metadata, job.ratio, job.idempotencyKey, posterPath, thumbnailBasePath, thumbnailPath, job.id);
         return this.store.setState(job.id, "assets_generated", { assets: { ...job.assets, posterPath, thumbnailBasePath, thumbnailPath } });
       }
       case "assets_generated": {
@@ -246,12 +310,17 @@ export class PipelineOrchestrator {
         if (!fileOk(audioPath) || !fileOk(posterPath)) return this.store.setState(job.id, "pending");
         const videoPath = path.join(dir, "video.mp4");
         if (!fileOk(videoPath, 10_000)) {
+          const studio = job.options.studio;
+          const spectrumPosition = studio?.spectrumPosition ?? "bottom";
+          const contrast = await measureContrast(posterPath!, job.ratio, spectrumPosition);
+          log.info(contrast, "overlay contrast");
           await renderVideo({
+            style: { spectrumStyle: studio?.spectrumStyle ?? "mirror", spectrumPosition, scrim: contrast.scrim },
             jobId: job.id,
             ratio: job.ratio,
             audioPath,
             posterPath,
-            captions: fileOk(job.assets.captionsPath, 2) ? (JSON.parse(fs.readFileSync(job.assets.captionsPath!, "utf8")) as CaptionSegment[]) : undefined,
+            captions: studio?.captions !== false && fileOk(job.assets.captionsPath, 2) ? (JSON.parse(fs.readFileSync(job.assets.captionsPath!, "utf8")) as CaptionSegment[]) : undefined,
             outPath: videoPath,
             concurrency: this.cfg.REMOTION_CONCURRENCY,
             crf: this.cfg.REMOTION_CRF,
@@ -274,6 +343,7 @@ export class PipelineOrchestrator {
           videoPath: job.assets.videoPath,
           metadata: job.metadata,
           publishAt: job.publishAt,
+          privacy: job.options.studio?.privacy,
           existingVideoId: job.youtubeVideoId,
           language: job.source?.language,
           notBefore: job.createdAt,

@@ -34,3 +34,19 @@ export function isoDurationToSeconds(iso: string | null | undefined): number | u
   const d = Duration.fromISO(iso);
   return d.isValid ? d.as("seconds") : undefined;
 }
+
+/**
+ * Next free publish slot: `gapMs` after the latest future schedule in `existing`, else the next `hour`:00 in `zone`
+ * that is at least 30 min away.
+ */
+export function nextSlot(existing: string[], now: number, zone: string, gapMs: number, hour = 18): string {
+  const future = existing.map((s) => Date.parse(s)).filter((t) => Number.isFinite(t) && t > now);
+  let at: number;
+  if (future.length) at = Math.max(...future) + gapMs;
+  else {
+    let dt = DateTime.fromMillis(now, { zone }).set({ hour, minute: 0, second: 0, millisecond: 0 });
+    if (dt.toMillis() < now + 30 * 60_000) dt = dt.plus({ days: 1 });
+    at = dt.toMillis();
+  }
+  return new Date(at).toISOString().replace(/\.\d{3}Z$/, "Z");
+}

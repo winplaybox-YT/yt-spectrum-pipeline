@@ -94,3 +94,27 @@ export const THUMBNAIL_DIMENSIONS: Record<AspectRatio, Dimensions> = {
 };
 
 export const FPS = 30;
+
+export const SPECTRUM_STYLES = ["bars", "mirror", "dots"] as const;
+export type SpectrumStyle = (typeof SPECTRUM_STYLES)[number];
+export const SPECTRUM_POSITIONS = ["bottom", "middle"] as const;
+export type SpectrumPosition = (typeof SPECTRUM_POSITIONS)[number];
+export type Privacy = "public" | "unlisted" | "private";
+
+/** Choices made on the Song to Short Studio page; every field is optional (missing = pipeline default). */
+export interface StudioOptions {
+  /** Studio request id (folder on the spectrum-uploads branch). */
+  request?: string;
+  title?: string;
+  description?: string;
+  tags?: string[];
+  spectrumStyle?: SpectrumStyle;
+  spectrumPosition?: SpectrumPosition;
+  /** false = spectrum only, no lyrics captions. */
+  captions?: boolean;
+  /** Visibility of an immediate upload (a scheduled one is private until publishAt). */
+  privacy?: Privacy;
+  /** The user uploaded these images; they replace the generated ones. */
+  userPoster?: boolean;
+  userThumbnail?: boolean;
+}

@@ -3,10 +3,20 @@ import { AbsoluteFill, Audio, Img, interpolate, useCurrentFrame, useVideoConfig 
 import { useAudioData, visualizeAudio } from "@remotion/media-utils";
 import { Spectrum, toBars } from "./Spectrum";
 import { Captions } from "./Captions";
-import { resolveSrc, type SpectrumVideoProps } from "./props";
+import { overlayBand, resolveSrc, type SpectrumVideoProps } from "./props";
 
 /** Samples per FFT window; must be a power of two. */
 const SAMPLES = 256;
+
+/** Pure: CSS gradient darkening the overlay band (bottom: down to the frame edge; middle: a band that fades out both ways). */
+export function scrimGradient(ratio: SpectrumVideoProps["ratio"], position: "bottom" | "middle", scrim?: number): string {
+  if (scrim === undefined) return "linear-gradient(to bottom, rgba(0,0,0,0) 45%, rgba(0,0,0,0.3) 66%, rgba(0,0,0,0.65) 100%)";
+  const a = (k: number) => `rgba(0,0,0,${Math.round(scrim * k * 100) / 100})`;
+  const pct = (f: number) => `${Math.round(f * 1000) / 10}%`;
+  const { top, bottom } = overlayBand(ratio, position);
+  if (position === "middle") return `linear-gradient(to bottom, rgba(0,0,0,0) ${pct(top - 0.12)}, ${a(1)} ${pct(top + 0.04)}, ${a(1)} ${pct(bottom - 0.04)}, rgba(0,0,0,0) ${pct(bottom + 0.12)})`;
+  return `linear-gradient(to bottom, rgba(0,0,0,0) ${pct(top - 0.14)}, ${a(0.85)} ${pct(top + 0.02)}, ${a(1)} ${pct(bottom)}, ${a(1)} 100%)`;
+}
 
 export const AudioSpectrumVideo: React.FC<SpectrumVideoProps> = (props) => {
   const frame = useCurrentFrame();
@@ -42,10 +52,21 @@ export const AudioSpectrumVideo: React.FC<SpectrumVideoProps> = (props) => {
           }}
         />
       </AbsoluteFill>
-      {/* Bottom scrim keeps the spectrum readable on bright artwork without hiding the poster. */}
-      <AbsoluteFill style={{ background: "linear-gradient(to bottom, rgba(0,0,0,0) 45%, rgba(0,0,0,0.3) 66%, rgba(0,0,0,0.65) 100%)" }} />
-      <Spectrum ratio={props.ratio} bars={bars} accentFrom={props.accentFrom} accentTo={props.accentTo} width={width} height={height} />
-      {props.captions?.length ? <Captions lines={props.captions} ratio={props.ratio} accent={props.accentFrom} /> : null}
+      {/* Scrim behind the spectrum + captions; its strength is measured from the poster so bright art stays readable. */}
+      <AbsoluteFill style={{ background: scrimGradient(props.ratio, props.spectrumPosition ?? "bottom", props.scrim) }} />
+      <Spectrum
+        ratio={props.ratio}
+        bars={bars}
+        accentFrom={props.accentFrom}
+        accentTo={props.accentTo}
+        width={width}
+        height={height}
+        style={props.spectrumStyle}
+        position={props.spectrumPosition}
+      />
+      {props.captions?.length ? (
+        <Captions lines={props.captions} ratio={props.ratio} accent={props.accentFrom} position={props.spectrumPosition} backdrop={(props.scrim ?? 0) >= 0.7} />
+      ) : null}
       <Audio src={resolveSrc(props.audioSrc)} />
     </AbsoluteFill>
   );

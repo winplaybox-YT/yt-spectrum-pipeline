@@ -36,7 +36,13 @@ export function activePage<P extends { start: number; end: number }>(pages: P[],
  * Karaoke lyrics: the current page of words with the sung word highlighted. 9:16 sits just under the spectrum,
  * above the Shorts title/channel overlay; 16:9 sits under the spectrum, above the player control bar.
  */
-export const Captions: React.FC<{ lines: CaptionLine[]; ratio: Ratio; accent: string }> = ({ lines, ratio, accent }) => {
+export const Captions: React.FC<{ lines: CaptionLine[]; ratio: Ratio; accent: string; position?: "bottom" | "middle"; backdrop?: boolean }> = ({
+  lines,
+  ratio,
+  accent,
+  position = "bottom",
+  backdrop = false,
+}) => {
   const frame = useCurrentFrame();
   const { fps, width } = useVideoConfig();
   const portrait = ratio === "9:16";
@@ -52,7 +58,9 @@ export const Captions: React.FC<{ lines: CaptionLine[]; ratio: Ratio; accent: st
         position: "absolute",
         left: portrait ? "7%" : "10%",
         right: portrait ? "17%" : "10%",
-        top: portrait ? "69%" : "84.5%",
+        top: position === "middle" ? (portrait ? "55.5%" : "59%") : portrait ? "69%" : "84.5%",
+        // Bright/busy posters: a soft dark plate behind the words on top of the stroke + shadow.
+        ...(backdrop ? { background: "rgba(0,0,0,0.42)", borderRadius: size * 0.4, padding: `${size * 0.12}px ${size * 0.25}px`, boxShadow: `0 0 ${size}px rgba(0,0,0,0.45)` } : {}),
         textAlign: "center",
         fontFamily: `${deva.fontFamily}, sans-serif`,
         fontWeight: 800,

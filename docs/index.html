@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en" translate="no">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Song to Short Studio</title>
+  <link rel="stylesheet" href="studio.css" />
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><span class="logo">♪</span><div><b>Song to Short Studio</b><small>URL do, 2 images do. Baaki workflow karega.</small></div></div>
+    <div id="who" class="who"></div>
+  </header>
+
+  <section id="login" class="card hidden">
+    <h2>Login (sirf ek baar)</h2>
+    <p>Page GitHub pe tumhare naam se workflow chalata hai. Iske liye ek token chahiye, jo sirf is browser me save rehta hai.</p>
+    <ol class="steps-list">
+      <li><a id="tokenLink" target="_blank" rel="noopener">Token banao</a> (naam, org aur permissions pehle se bhare hain). <b>Repository access → Only select repositories → yt-spectrum-pipeline</b> chuno, phir <b>Generate token</b>.</li>
+      <li>Token yahan paste karo:</li>
+    </ol>
+    <div class="row"><input id="tokenInput" type="password" placeholder="github_pat_…" autocomplete="off" /><button id="tokenSave" class="primary">Save</button></div>
+    <p id="loginMsg" class="msg"></p>
+  </section>
+
+  <nav id="stepper" class="stepper"></nav>
+
+  <main id="app">
+    <!-- 1 Source -->
+    <section class="card step" data-step="1">
+      <h2><span class="num">1</span> Source</h2>
+      <label>YouTube video ya Shorts URL</label>
+      <div class="row"><input id="url" placeholder="https://www.youtube.com/shorts/trAQ3z5HyUE" /><button id="check" class="primary">Check</button></div>
+      <div id="source" class="source hidden"></div>
+      <div class="grid2">
+        <div>
+          <label>Ye content kiska hai?</label>
+          <div class="seg" id="owner">
+            <button data-v="myself" class="on">Myself (mere content)</button><button data-v="licensed">Licensed</button><button data-v="other">Kisi aur ka</button>
+          </div>
+          <p id="ownerNote" class="note"></p>
+        </div>
+        <div>
+          <label>Kya banana hai?</label>
+          <div class="seg" id="kind"><button data-v="lyrics" class="on">Lyrics video</button><button data-v="audio">Sirf audio + spectrum</button></div>
+        </div>
+      </div>
+      <div class="grid2">
+        <div><label>Channel</label><select id="channel"></select></div>
+        <div><label>Format</label><div class="seg" id="ratio"><button data-v="auto" class="on">Auto</button><button data-v="9:16">Short 9:16</button><button data-v="16:9">Video 16:9</button></div></div>
+      </div>
+      <label class="check"><input type="checkbox" id="rights" /> Is audio ko is channel pe daalne ka haq mere paas hai.</label>
+      <div class="actions"><button class="primary next">Aage: Images →</button></div>
+    </section>
+
+    <!-- 2 Images -->
+    <section class="card step" data-step="2">
+      <h2><span class="num">2</span> Images <small>optional</small></h2>
+      <p class="note">Ye prompt Gemini / ChatGPT / kisi bhi image tool me daalo, image banao, aur yahan upload karo. Jo upload nahi karoge, wo workflow khud banayega.</p>
+      <div class="grid2">
+        <div class="imgcard">
+          <h3>Thumbnail <small id="thumbSize"></small></h3>
+          <label>Thumbnail pe text</label><input id="headline" />
+          <label>Prompt</label><textarea id="thumbPrompt" rows="8"></textarea>
+          <button class="copy" data-copy="thumbPrompt">Copy prompt</button>
+          <div class="drop" data-kind="thumbnail"><input type="file" accept="image/jpeg,image/png,image/webp" /><div class="dropText">Thumbnail upload karo (JPG / PNG / WebP)</div><img class="hidden" alt="" /><button class="remove hidden">Hatao</button></div>
+          <p class="status" id="thumbStatus">Upload nahi hua: workflow banayega</p>
+        </div>
+        <div class="imgcard">
+          <h3>Poster (video ka background) <small id="posterSize"></small></h3>
+          <label>Prompt (bina text)</label><textarea id="posterPrompt" rows="11"></textarea>
+          <button class="copy" data-copy="posterPrompt">Copy prompt</button>
+          <div class="drop" data-kind="poster"><input type="file" accept="image/jpeg,image/png,image/webp" /><div class="dropText">Poster upload karo (JPG / PNG / WebP)</div><img class="hidden" alt="" /><button class="remove hidden">Hatao</button></div>
+          <p class="status" id="posterStatus">Upload nahi hua: workflow banayega</p>
+        </div>
+      </div>
+      <div class="actions"><button class="back">← Peeche</button><button class="primary next">Aage: Poster overlay →</button></div>
+    </section>
+
+    <!-- 3 Overlay -->
+    <section class="card step" data-step="3">
+      <h2><span class="num">3</span> Poster overlay</h2>
+      <div class="overlay">
+        <div class="controls">
+          <label>Spectrum style</label>
+          <div class="seg" id="style"><button data-v="bars" class="on">Bars</button><button data-v="mirror">Mirror</button><button data-v="dots">Dots</button></div>
+          <label>Position</label>
+          <div class="seg" id="position"><button data-v="bottom" class="on">Neeche</button><button data-v="middle">Beech me</button></div>
+          <p class="note">Image ki brightness dekh ke scrim (andhera parda) apne aap lagta hai, taaki bright, safed ya realistic image pe bhi spectrum aur lyrics saaf dikhein.</p>
+          <p id="contrast" class="pill"></p>
+        </div>
+        <canvas id="preview" width="360" height="640"></canvas>
+      </div>
+      <div class="actions"><button class="back">← Peeche</button><button class="primary next">Aage: YT details →</button></div>
+    </section>
+
+    <!-- 4 YT details -->
+    <section class="card step" data-step="4">
+      <h2><span class="num">4</span> YouTube details</h2>
+      <label>Title</label>
+      <div id="titles" class="titles"></div>
+      <input id="title" maxlength="100" placeholder="Khali = AI title banayega" /><small id="titleCount" class="count"></small>
+      <label>Description</label>
+      <textarea id="description" rows="7" placeholder="Khali = AI description banayega (hook, lyrics ke baare me, hashtags)"></textarea>
+      <label>Tags (comma se alag)</label>
+      <input id="tags" placeholder="Khali = AI tags" />
+      <h3>Publish se pehle check</h3>
+      <ul id="checks" class="checks"></ul>
+      <div class="actions"><button class="back">← Peeche</button><button class="primary next">Aage: Publish →</button></div>
+    </section>
+
+    <!-- 5 Publish -->
+    <section class="card step" data-step="5">
+      <h2><span class="num">5</span> Publish</h2>
+      <div class="grid2">
+        <div>
+          <label>Kab?</label>
+          <div class="seg" id="when"><button data-v="now" class="on">Abhi</button><button data-v="schedule">Schedule</button><button data-v="auto">Auto slot</button></div>
+          <input id="at" type="datetime-local" class="hidden" />
+          <p id="whenNote" class="note"></p>
+          <label>Visibility</label>
+          <div class="seg" id="privacy"><button data-v="public" class="on">Public</button><button data-v="unlisted">Unlisted</button><button data-v="private">Private</button></div>
+          <label class="check"><input type="checkbox" id="upload" checked /> YouTube pe upload karo (band = sirf video bana ke dikhao)</label>
+        </div>
+        <div class="previews"><div><small>Thumbnail</small><img id="pvThumb" alt="" /></div><div><small>Poster</small><img id="pvPoster" alt="" /></div></div>
+      </div>
+      <div class="actions"><button class="back">← Peeche</button><button id="go" class="primary big">Workflow chalao</button></div>
+      <ul id="timeline" class="timeline hidden"></ul>
+      <p id="goMsg" class="msg"></p>
+    </section>
+  </main>
+  <footer>Free: Wikimedia Commons art, local Whisper captions, GitHub Actions. Code: <a href="https://github.com/winplaybox-YT/yt-spectrum-pipeline">yt-spectrum-pipeline</a></footer>
+  <script type="module" src="studio.js"></script>
+</body>
+</html>

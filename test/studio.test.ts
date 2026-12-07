@@ -1,0 +1,141 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import sharp from "sharp";
+import { describe, expect, it } from "vitest";
+import { loadConfig } from "../src/config.js";
+import { logger } from "../src/logger.js";
+import { PipelineOrchestrator, applyStudioMetadata } from "../src/pipelineOrchestrator.js";
+import { fitUserPoster, fitUserThumbnail, loadStudioRequest, measureContrast, scrimFor } from "../src/studio.js";
+import { nextSlot } from "../src/lib/time.js";
+import { scrimGradient } from "../src/remotion/AudioSpectrumVideo.js";
+
+const tmp = (p: string) => fs.mkdtempSync(path.join(os.tmpdir(), p));
+const solid = (file: string, w: number, h: number, c: { r: number; g: number; b: number }) =>
+  sharp({ create: { width: w, height: h, channels: 3, background: c } }).png().toFile(file).then(() => file);
+const size = async (f: string) => {
+  const m = await sharp(f).metadata();
+  return [m.width, m.height];
+};
+
+describe("studio request", () => {
+  it("reads request.json and the optional images; blanks mean 'auto'", async () => {
+    const dir = tmp("req-");
+    fs.writeFileSync(path.join(dir, "request.json"), JSON.stringify({ url: "https://youtu.be/aaaaaaaaaaa", title: "  ", tags: ["a", " ", "b"], spectrumStyle: "dots", privacy: "unlisted" }));
+    await solid(path.join(dir, "poster.png"), 10, 10, { r: 0, g: 0, b: 0 });
+    const r = loadStudioRequest(dir);
+    expect(r.posterFile).toMatch(/poster\.png$/);
+    expect(r.thumbnailFile).toBeUndefined();
+    expect(r.options).toMatchObject({ title: undefined, tags: ["a", "b"], spectrumStyle: "dots", privacy: "unlisted", userPoster: true, userThumbnail: false });
+    fs.writeFileSync(path.join(dir, "request.json"), JSON.stringify({ url: "https://youtu.be/aaaaaaaaaaa", spectrumStyle: "laser" }));
+    expect(() => loadStudioRequest(dir)).toThrow();
+  });
+
+  it("title/description/tags from the page win over generated ones", () => {
+    const meta = { title: "gen", description: "gen d", tags: ["x"], thumbnailHeadline: "h", visualDirection: "v" };
+    expect(applyStudioMetadata(meta, undefined)).toBe(meta);
+    expect(applyStudioMetadata(meta, { title: "mine", tags: ["Bhajan", "bhajan"] })).toMatchObject({ title: "mine", description: "gen d", tags: ["bhajan"] });
+  });
+});
+
+describe("user images", () => {
+  it("fits any poster to the exact video size and the thumbnail to YouTube's", async () => {
+    const dir = tmp("img-");
+    const square = await solid(path.join(dir, "sq.png"), 800, 800, { r: 200, g: 50, b: 50 });
+    const tall = await solid(path.join(dir, "tall.png"), 900, 1600, { r: 200, g: 50, b: 50 });
+    expect(await size(await fitUserPoster(square, "9:16", path.join(dir, "p1.jpg")))).toEqual([1080, 1920]);
+    expect(await size(await fitUserPoster(tall, "9:16", path.join(dir, "p2.jpg")))).toEqual([1080, 1920]);
+    expect(await size(await fitUserPoster(tall, "16:9", path.join(dir, "p3.jpg")))).toEqual([1920, 1080]);
+    const t = await fitUserThumbnail(square, "16:9", path.join(dir, "t.jpg"));
+    expect(await size(t)).toEqual([1280, 720]);
+    expect(fs.statSync(t).size).toBeLessThanOrEqual(2 * 1024 * 1024);
+  });
+
+  it("bright and busy posters get a stronger scrim than dark ones", async () => {
+    const dir = tmp("con-");
+    const dark = await measureContrast(await solid(path.join(dir, "d.png"), 540, 960, { r: 10, g: 10, b: 20 }), "9:16", "bottom");
+    const white = await measureContrast(await solid(path.join(dir, "w.png"), 540, 960, { r: 250, g: 250, b: 250 }), "9:16", "bottom");
+    const noise = Buffer.alloc(540 * 960 * 3);
+    for (let i = 0; i < noise.length; i++) noise[i] = (i * 7919) % 251;
+    const busyFile = path.join(dir, "n.png");
+    await sharp(noise, { raw: { width: 540, height: 960, channels: 3 } }).png().toFile(busyFile);
+    const busy = await measureContrast(busyFile, "9:16", "middle");
+    expect(dark.scrim).toBe(0.4);
+    expect(white.scrim).toBeGreaterThanOrEqual(0.75);
+    expect(busy.scrim).toBeGreaterThan(dark.scrim);
+    expect(scrimFor(1, 1)).toBe(0.85);
+    expect(scrimGradient("9:16", "middle", 0.6)).toContain("rgba(0,0,0,0.6)");
+  });
+});
+
+describe("auto schedule slot", () => {
+  const now = Date.parse("2030-01-01T10:00:00Z"); // 15:30 IST
+  it("next 18:00 IST when nothing is scheduled", () => {
+    expect(nextSlot([], now, "Asia/Kolkata", 86_400_000)).toBe("2030-01-01T12:30:00Z");
+    expect(nextSlot([], Date.parse("2030-01-01T12:10:00Z"), "Asia/Kolkata", 86_400_000)).toBe("2030-01-02T12:30:00Z");
+  });
+  it("one interval after the latest future schedule", () => {
+    expect(nextSlot(["2029-12-31T12:30:00Z", "2030-01-03T12:30:00Z"], now, "Asia/Kolkata", 86_400_000)).toBe("2030-01-04T12:30:00Z");
+  });
+});
+
+describe("studio jobs", () => {
+  const meta = { title: "gen", description: "gen d", tags: ["x"], thumbnailHeadline: "h", visualDirection: "v" };
+
+  async function run(poster: boolean, thumbnail: boolean) {
+    const dir = tmp("stj-");
+    const orch = new PipelineOrchestrator(loadConfig({ DATA_DIR: dir, WORK_DIR: dir, CAPTIONS: "false" } as NodeJS.ProcessEnv), logger);
+    const calls: string[] = [];
+    (orch as unknown as { images: unknown }).images = {
+      poster: async (_m: unknown, _r: unknown, _s: unknown, out: string) => (calls.push("poster"), await solid(out, 1080, 1920, { r: 1, g: 2, b: 3 }), { path: out, credit: "Commons credit" }),
+      thumbnail: async (_m: unknown, _r: unknown, _s: unknown, _p: unknown, _b: unknown, out: string) => (calls.push("thumbnail"), await solid(out, 1080, 1920, { r: 1, g: 2, b: 3 }), out),
+    };
+    const posterFile = poster ? await solid(path.join(dir, "mine-p.png"), 900, 1600, { r: 240, g: 240, b: 240 }) : undefined;
+    const thumbnailFile = thumbnail ? await solid(path.join(dir, "mine-t.webp"), 900, 1600, { r: 240, g: 0, b: 0 }) : undefined;
+    const [job] = await orch.enqueue({ urls: ["https://youtube.com/shorts/aaaaaaaaaaa"], studio: { options: { request: "r1abcdef", title: "Mine" }, posterFile, thumbnailFile } });
+    const audioPath = path.join(dir, "a.mp3");
+    fs.writeFileSync(audioPath, Buffer.alloc(5000));
+    orch.store.setState(job!.id, "audio_ready", { source: { videoId: "aaaaaaaaaaa", url: "u", title: "t", description: "", tags: [] }, metadata: meta, assets: { audioPath } });
+    const next = await (orch as unknown as { step(j: unknown, l: unknown): Promise<import("../src/jobStore.js").StoredJob> }).step(orch.store.get(job!.id), logger);
+    return { next, calls };
+  }
+
+  it.each([
+    [true, true, []],
+    [true, false, ["thumbnail"]],
+    [false, true, ["poster"]],
+    [false, false, ["poster", "thumbnail"]],
+  ])("poster uploaded=%s thumbnail uploaded=%s generates only the missing ones", async (p, t, expected) => {
+    const { next, calls } = await run(p, t);
+    expect(calls).toEqual(expected);
+    expect(next.state).toBe("assets_generated");
+    expect(next.metadata?.title).toBe("Mine");
+    expect(next.metadata?.description.includes("Commons credit")).toBe(!p);
+    expect(await size(next.assets.posterPath!)).toEqual([1080, 1920]);
+    expect(fs.existsSync(next.assets.thumbnailPath!)).toBe(true);
+  });
+
+  it("a new studio request rebuilds an existing (not uploaded) job; an uploaded one is left alone", async () => {
+    const dir = tmp("stk-");
+    const orch = new PipelineOrchestrator(loadConfig({ DATA_DIR: dir, WORK_DIR: dir } as NodeJS.ProcessEnv), logger);
+    const [job] = await orch.enqueue({ urls: ["https://youtu.be/aaaaaaaaaaa"], ratio: "16:9" });
+    const work = path.join(dir, job!.id);
+    fs.mkdirSync(work, { recursive: true });
+    fs.writeFileSync(path.join(work, "poster.jpg"), "x");
+    fs.writeFileSync(path.join(work, "video.mp4"), "x");
+    orch.store.setState(job!.id, "rendered", { source: { videoId: "aaaaaaaaaaa", url: "u", title: "t", description: "", tags: [] }, metadata: meta });
+    const posterFile = await solid(path.join(dir, "mine.jpg"), 10, 10, { r: 0, g: 0, b: 0 });
+    const [again] = await orch.enqueue({ urls: ["https://youtu.be/aaaaaaaaaaa"], ratio: "16:9", studio: { options: { request: "r2abcdef" }, posterFile } });
+    expect(again!.state).toBe("audio_ready");
+    expect(again!.metadata).toBeUndefined();
+    expect(fs.existsSync(path.join(work, "poster.jpg"))).toBe(false);
+    expect(fs.existsSync(path.join(work, "video.mp4"))).toBe(false);
+    expect(fs.existsSync(path.join(work, "user-poster.jpg"))).toBe(true);
+    expect(again!.options.studio).toMatchObject({ request: "r2abcdef", userPoster: true, userThumbnail: false });
+
+    orch.store.setState(job!.id, "scheduled", { youtubeVideoId: "vid" });
+    const [kept] = await orch.enqueue({ urls: ["https://youtu.be/aaaaaaaaaaa"], ratio: "16:9", studio: { options: { request: "r3abcdef" } } });
+    expect(kept!.state).toBe("scheduled");
+    expect(kept!.options.studio?.request).toBe("r2abcdef");
+  });
+});

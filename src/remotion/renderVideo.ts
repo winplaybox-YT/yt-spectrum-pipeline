@@ -78,7 +78,7 @@ export interface RenderVideoInput {
   crf?: number;
   timeoutMs?: number;
   analysisSampleRate?: number;
-  style?: Partial<Pick<SpectrumVideoProps, "accentFrom" | "accentTo" | "barCount" | "kenBurns" | "beatPulse">>;
+  style?: Partial<Pick<SpectrumVideoProps, "accentFrom" | "accentTo" | "barCount" | "kenBurns" | "beatPulse" | "spectrumStyle" | "spectrumPosition" | "scrim">>;
   log?: Logger;
 }
 

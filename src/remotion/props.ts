@@ -21,6 +21,10 @@ export interface SpectrumVideoProps {
   kenBurns: boolean;
   beatPulse: boolean;
   captions?: CaptionLine[];
+  spectrumStyle?: "bars" | "mirror" | "dots";
+  spectrumPosition?: "bottom" | "middle";
+  /** 0..1 darkening behind the spectrum + captions, measured from the poster (bright/busy art -> stronger). */
+  scrim?: number;
   [key: string]: unknown;
 }
 
@@ -65,3 +69,9 @@ export const defaultThumbnailProps = (ratio: Ratio): ThumbnailProps => ({
   accentFrom: "#ffe14d",
   accentTo: "#ff4fd8",
 });
+
+/** Vertical band (fractions of the frame height) covered by the spectrum + captions; the scrim darkens it. */
+export function overlayBand(ratio: Ratio, position: "bottom" | "middle" = "bottom"): { top: number; bottom: number } {
+  if (position === "middle") return ratio === "9:16" ? { top: 0.37, bottom: 0.66 } : { top: 0.3, bottom: 0.72 };
+  return ratio === "9:16" ? { top: 0.52, bottom: 0.82 } : { top: 0.6, bottom: 0.96 };
+}

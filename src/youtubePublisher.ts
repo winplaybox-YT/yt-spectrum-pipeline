@@ -60,6 +60,8 @@ export interface UploadInput {
   thumbnailPath?: string;
   metadata: GeneratedMetadata;
   publishAt?: string;
+  /** Visibility when published now (default YT_IMMEDIATE_PRIVACY); a scheduled upload is private until publishAt. */
+  privacy?: "public" | "unlisted" | "private";
   existingVideoId?: string;
   language?: string;
   /** Only reuse a same-title upload added on/after this time (the job's creation). */
@@ -142,7 +144,7 @@ export class YouTubePublisher {
     if (input.publishAt && !scheduled) this.log.warn({ publishAt: input.publishAt }, "schedule is in the past or <10 min away; publishing immediately");
     const status: youtube_v3.Schema$VideoStatus = scheduled
       ? { privacyStatus: "private", publishAt: input.publishAt, selfDeclaredMadeForKids: this.cfg.YT_MADE_FOR_KIDS === true, embeddable: true }
-      : { privacyStatus: this.cfg.YT_IMMEDIATE_PRIVACY, selfDeclaredMadeForKids: this.cfg.YT_MADE_FOR_KIDS === true, embeddable: true };
+      : { privacyStatus: input.privacy ?? this.cfg.YT_IMMEDIATE_PRIVACY, selfDeclaredMadeForKids: this.cfg.YT_MADE_FOR_KIDS === true, embeddable: true };
     const size = fs.statSync(input.videoPath).size;
     let lastPct = -10;
     let res;

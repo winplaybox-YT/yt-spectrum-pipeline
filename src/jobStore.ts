@@ -2,12 +2,13 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { ensureDir, writeJsonAtomic } from "./lib/fsx.js";
-import type { AspectRatio, Job, JobState } from "./types.js";
+import type { AspectRatio, Job, JobState, StudioOptions } from "./types.js";
 
 export interface JobOptions {
   upload: boolean;
   audioFile?: string;
   title?: string;
+  studio?: StudioOptions;
 }
 
 export type StoredJob = Job & { options: JobOptions; deferredUntil?: string; lastError?: string };

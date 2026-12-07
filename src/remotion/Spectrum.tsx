@@ -21,18 +21,22 @@ export function toBars(freqs: number[], count: number): number[] {
   return out;
 }
 
+export type SpectrumStyle = "bars" | "mirror" | "dots";
+export type SpectrumPosition = "bottom" | "middle";
+
 /**
  * Safe zones: 16:9 keeps clear of the player's control bar (bottom ~12%); 9:16 sits above the Shorts
  * caption/channel overlay (bottom ~28%) and left of the like/comment rail (right ~16%).
+ * "middle" centres the spectrum vertically (captions just under it), for posters whose subject is low in the frame.
  */
-export function spectrumBox(ratio: Ratio, width: number, height: number) {
+export function spectrumBox(ratio: Ratio, width: number, height: number, position: SpectrumPosition = "bottom") {
   if (ratio === "9:16") {
     const left = width * 0.08;
     const right = width * 0.16;
-    return { left, width: width - left - right, baseline: height * 0.66, maxBar: height * 0.085 };
+    return { left, width: width - left - right, baseline: height * (position === "middle" ? 0.5 : 0.66), maxBar: height * 0.085 };
   }
   const side = width * 0.12;
-  return { left: side, width: width - side * 2, baseline: height * 0.8, maxBar: height * 0.13 };
+  return { left: side, width: width - side * 2, baseline: height * (position === "middle" ? 0.5 : 0.8), maxBar: height * 0.13 };
 }
 
 interface Props {
@@ -42,25 +46,40 @@ interface Props {
   accentTo: string;
   width: number;
   height: number;
+  style?: SpectrumStyle;
+  position?: SpectrumPosition;
 }
 
-/** Mirrored (centre-out, up + soft reflection) bar spectrum with gradient and glow. */
-export const Spectrum: React.FC<Props> = ({ ratio, bars, accentFrom, accentTo, width, height }) => {
-  const box = spectrumBox(ratio, width, height);
-  const half = bars.slice().reverse().concat(bars); // low frequencies in the middle, mirrored outwards
+/**
+ * Centre-out bar spectrum (low frequencies in the middle) with gradient and glow, in three styles:
+ * mirror = bars + soft reflection, bars = bars only, dots = stacked dots. A dark outline under the glow keeps it
+ * visible on bright or white artwork.
+ */
+export const Spectrum: React.FC<Props> = ({ ratio, bars, accentFrom, accentTo, width, height, style = "mirror", position = "bottom" }) => {
+  const box = spectrumBox(ratio, width, height, position);
+  const half = bars.slice().reverse().concat(bars);
   const slot = box.width / half.length;
   const barW = Math.max(2, slot * 0.62);
   const radius = barW / 2;
   const svgH = box.maxBar * 2.4;
   const top = box.baseline - box.maxBar * 1.6;
   const base = box.maxBar * 1.6;
+  const height1 = (v: number) => Math.max(barW, Math.pow(v, 1.4) * box.maxBar * 1.5);
+  const x = (i: number) => i * slot + (slot - barW) / 2;
+  const dot = barW * 1.45;
 
   return (
     <svg
       width={box.width}
       height={svgH}
       viewBox={`0 0 ${box.width} ${svgH}`}
-      style={{ position: "absolute", left: box.left, top, overflow: "visible", filter: `drop-shadow(0 0 ${barW * 1.2}px ${accentFrom}88)` }}
+      style={{
+        position: "absolute",
+        left: box.left,
+        top,
+        overflow: "visible",
+        filter: `drop-shadow(0 0 ${Math.max(2, barW * 0.35)}px rgba(0,0,0,0.85)) drop-shadow(0 0 ${barW * 1.2}px ${accentFrom}88)`,
+      }}
     >
       <defs>
         <linearGradient id="spec-grad" x1="0" y1="0" x2="1" y2="0">
@@ -76,18 +95,30 @@ export const Spectrum: React.FC<Props> = ({ ratio, bars, accentFrom, accentTo, w
           <rect x="0" y={base} width={box.width} height={svgH - base} fill="url(#spec-fade)" />
         </mask>
       </defs>
-      <g fill="url(#spec-grad)">
-        {half.map((v, i) => {
-          const h = Math.max(barW, Math.pow(v, 1.4) * box.maxBar * 1.5);
-          return <rect key={i} x={i * slot + (slot - barW) / 2} y={base - h} width={barW} height={h} rx={radius} />;
-        })}
-      </g>
-      <g fill="url(#spec-grad)" mask="url(#spec-reflect)">
-        {half.map((v, i) => {
-          const h = Math.max(barW, Math.pow(v, 1.4) * box.maxBar * 0.6);
-          return <rect key={i} x={i * slot + (slot - barW) / 2} y={base + barW * 0.6} width={barW} height={h} rx={radius} />;
-        })}
-      </g>
+      {style === "dots" ? (
+        <g fill="url(#spec-grad)">
+          {half.flatMap((v, i) =>
+            Array.from({ length: Math.max(1, Math.round(height1(v) / dot)) }, (_, k) => (
+              <circle key={`${i}-${k}`} cx={x(i) + barW / 2} cy={base - barW / 2 - k * dot} r={barW / 2} />
+            )),
+          )}
+        </g>
+      ) : (
+        <g fill="url(#spec-grad)">
+          {half.map((v, i) => {
+            const h = height1(v);
+            return <rect key={i} x={x(i)} y={base - h} width={barW} height={h} rx={radius} />;
+          })}
+        </g>
+      )}
+      {style === "mirror" ? (
+        <g fill="url(#spec-grad)" mask="url(#spec-reflect)">
+          {half.map((v, i) => {
+            const h = Math.max(barW, Math.pow(v, 1.4) * box.maxBar * 0.6);
+            return <rect key={i} x={x(i)} y={base + barW * 0.6} width={barW} height={h} rx={radius} />;
+          })}
+        </g>
+      ) : null}
     </svg>
   );
 };
