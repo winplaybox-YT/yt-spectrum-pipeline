@@ -146,6 +146,10 @@ describe("studio jobs", () => {
 });
 
 describe("auto slots for a batch", () => {
+  it("rejects an unknown time zone", async () => {
+    const { nextSlot } = await import("../src/lib/time.js");
+    expect(() => nextSlot([], Date.now(), "Mars/Base")).toThrow(/time zone/);
+  });
   it("gives each new video its own next free slot", async () => {
     const dir = tmp("sts-");
     const orch = new PipelineOrchestrator(loadConfig({ DATA_DIR: dir, WORK_DIR: dir } as NodeJS.ProcessEnv), logger);
@@ -155,6 +159,9 @@ describe("auto slots for a batch", () => {
     expect(b).toBeGreaterThan(a!);
     const [again] = await orch.enqueue({ urls: ["https://youtu.be/aaaaaaaaaaa"], ratio: "16:9", schedule: "auto" });
     expect(again!.publishAt).toBe(jobs[0]!.publishAt);
+    orch.store.update(jobs[0]!.id, { publishAt: "2000-01-01T08:00:00Z" });
+    const [moved] = await orch.enqueue({ urls: ["https://youtu.be/aaaaaaaaaaa"], ratio: "16:9", schedule: "auto" });
+    expect(Date.parse(moved!.publishAt!)).toBeGreaterThan(b!);
   });
 });
 
