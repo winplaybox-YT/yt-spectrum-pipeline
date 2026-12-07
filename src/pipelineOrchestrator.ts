@@ -120,13 +120,16 @@ export class PipelineOrchestrator {
       const ratio: AspectRatio = req.ratio && req.ratio !== "auto" ? req.ratio : it.isShort ? "9:16" : "16:9";
       const known = this.store.get(idempotencyKey(it.videoId, ratio).slice(0, 16));
       if (!known && req.limit !== undefined && slot >= req.limit) continue;
+      // An auto slot that has (nearly) passed is useless for a job not uploaded yet: pick the next free one.
+      const keep = known?.publishAt && (known.youtubeVideoId || Date.parse(known.publishAt) > Date.now() + 30 * 60_000) ? known.publishAt : undefined;
       const publishAt = auto
-        ? known?.publishAt ?? nextSlot(taken, Date.now(), tz)
+        ? keep ?? nextSlot(taken, Date.now(), tz)
         : firstAt !== undefined ? new Date(firstAt + gap * slot).toISOString().replace(/\.\d{3}Z$/, "Z") : undefined;
-      if (auto && !known) taken.push(publishAt!);
+      if (auto && !keep) taken.push(publishAt!);
       let { job, created } = this.store.createOrGet({ videoId: it.videoId, sourceUrl: it.url, ratio, publishAt, options });
       if (created) slot++;
       else if (job.options.upload !== options.upload && !job.youtubeVideoId) job = this.store.update(job.id, { options: { ...job.options, upload: options.upload } });
+      if (auto && !created && !job.youtubeVideoId && job.publishAt !== publishAt) job = this.store.update(job.id, { publishAt });
       if (req.studio) job = this.applyStudio(job, req.studio, publishAt);
       jobs.push(job.state === "failed" ? this.retry(job.id) : job);
     }
