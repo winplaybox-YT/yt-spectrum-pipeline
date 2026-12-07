@@ -84,8 +84,9 @@ export class PipelineOrchestrator {
       const known = this.store.get(idempotencyKey(it.videoId, ratio).slice(0, 16));
       if (!known && req.limit !== undefined && slot >= req.limit) continue;
       const publishAt = firstAt !== undefined ? new Date(firstAt + gap * slot).toISOString().replace(/\.\d{3}Z$/, "Z") : undefined;
-      const { job, created } = this.store.createOrGet({ videoId: it.videoId, sourceUrl: it.url, ratio, publishAt, options });
+      let { job, created } = this.store.createOrGet({ videoId: it.videoId, sourceUrl: it.url, ratio, publishAt, options });
       if (created) slot++;
+      else if (job.options.upload !== options.upload && !job.youtubeVideoId) job = this.store.update(job.id, { options: { ...job.options, upload: options.upload } });
       jobs.push(job.state === "failed" ? this.retry(job.id) : job);
     }
     return jobs;
