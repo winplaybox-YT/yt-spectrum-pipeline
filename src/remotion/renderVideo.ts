@@ -72,6 +72,7 @@ export interface RenderVideoInput {
   ratio: Ratio;
   audioPath: string;
   posterPath: string;
+  captions?: SpectrumVideoProps["captions"];
   outPath: string;
   concurrency?: number | string | null;
   crf?: number;
@@ -98,6 +99,7 @@ export async function renderVideo(input: RenderVideoInput): Promise<{ outPath: s
       barCount: ratio === "9:16" ? 48 : 64,
       kenBurns: true,
       beatPulse: true,
+      ...(input.captions?.length ? { captions: input.captions.map(({ start, end, words }) => ({ start, end, words })) } : {}),
       ...input.style,
     };
     const composition = await selectComposition({ serveUrl, id: COMPOSITIONS.video[ratio], inputProps, timeoutInMilliseconds: input.timeoutMs });

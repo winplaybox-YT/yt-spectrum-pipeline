@@ -15,8 +15,10 @@ const SCHEMA = {
     tags: { type: "array", items: { type: "string" } },
     thumbnailHeadline: { type: "string" },
     visualDirection: { type: "string" },
+    subject: { type: "string" },
+    imageQueries: { type: "array", items: { type: "string" } },
   },
-  required: ["title", "description", "tags", "thumbnailHeadline", "visualDirection"],
+  required: ["title", "description", "tags", "thumbnailHeadline", "visualDirection", "subject", "imageQueries"],
 } as const;
 
 export function buildPrompt(src: SourceMetadata, ratio: AspectRatio, cfg: Pick<Config, "CHANNEL_NAME" | "CHANNEL_CONTEXT" | "CONTENT_LANGUAGE" | "CTA_TEXT" | "CTA_LINKS">): string {
@@ -33,8 +35,11 @@ export function buildPrompt(src: SourceMetadata, ratio: AspectRatio, cfg: Pick<C
     "  add chapter timestamps ONLY if the source description has real timestamps; then a line of 3 relevant hashtags. No links unless provided below. Max 4500 characters.",
     "- tags: 12-20 high-intent search phrases, lowercase, no '#', no commas inside a tag, mix broad and long-tail.",
     "- thumbnailHeadline: 2-5 punchy words that COMPLEMENT the title (do not repeat it), readable at small size.",
+    "- subject: the main subject in English, 1-4 words. For devotional audio (bhajan, aarti, chalisa, mantra, stotra) this is the deity, e.g. \"Shani Dev\", \"Lord Hanuman\".",
+    "- imageQueries: 3-5 English Wikimedia Commons search phrases for a traditional painting/illustration of the subject, most specific first (e.g. \"Shani deity painting\", \"Shani raja ravi varma\").",
     "- visualDirection: one paragraph describing a striking background artwork for this audio (scene, mood, colours, lighting, style).",
-    "  It must contain NO text, letters, logos, watermarks, UI or people's faces of real persons.",
+    "  For devotional audio the artwork MUST show the deity front and centre in traditional Hindu iconography (correct attributes, colours, vahana, divine aura), reverent and majestic.",
+    "  It must contain NO text, letters, logos, watermarks, UI or faces of real (living) persons.",
     "",
     `Source title: ${src.title}`,
     `Source tags: ${src.tags.join(", ") || "(none)"}`,
@@ -108,7 +113,10 @@ export function normalizeMetadata(raw: Partial<GeneratedMetadata>, src: SourceMe
   const visualDirection =
     (raw.visualDirection ?? "").trim() ||
     `Cinematic abstract artwork evoking the mood of "${src.title}", deep gradient colours, soft volumetric light, rich detail, no text.`;
-  return { title, description, tags, thumbnailHeadline, visualDirection };
+  const subject = stripAngle(raw.subject ?? "").replace(/\s+/g, " ").trim().slice(0, 60) || undefined;
+  const imageQueries = (raw.imageQueries ?? []).map((q) => stripAngle(String(q)).replace(/\s+/g, " ").trim()).filter(Boolean).slice(0, 5);
+  if (subject && !imageQueries.length) imageQueries.push(`${subject} painting`, subject);
+  return { title, description, tags, thumbnailHeadline, visualDirection, subject, imageQueries };
 }
 
 export class MetadataGenerator {

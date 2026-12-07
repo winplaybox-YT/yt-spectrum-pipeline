@@ -2,6 +2,12 @@ import { staticFile } from "remotion";
 
 export type Ratio = "16:9" | "9:16";
 
+export interface CaptionLine {
+  start: number;
+  end: number;
+  words: Array<{ start: number; end: number; word: string }>;
+}
+
 export interface SpectrumVideoProps {
   ratio: Ratio;
   /** Full-fidelity track muxed into the output. Relative paths resolve against the bundle's public dir. */
@@ -14,6 +20,7 @@ export interface SpectrumVideoProps {
   barCount: number;
   kenBurns: boolean;
   beatPulse: boolean;
+  captions?: CaptionLine[];
   [key: string]: unknown;
 }
 

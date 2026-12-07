@@ -23,6 +23,23 @@ export interface GeneratedMetadata {
   tags: string[];
   thumbnailHeadline: string;
   visualDirection: string;
+  /** Main subject in English (e.g. the deity a bhajan is about); drives image search and prompts. */
+  subject?: string;
+  /** English search phrases for a freely licensed reference image of the subject. */
+  imageQueries?: string[];
+}
+
+export interface CaptionWord {
+  start: number;
+  end: number;
+  word: string;
+}
+
+export interface CaptionSegment {
+  start: number;
+  end: number;
+  text: string;
+  words: CaptionWord[];
 }
 
 export interface JobAssets {
@@ -30,6 +47,8 @@ export interface JobAssets {
   posterPath?: string;
   thumbnailBasePath?: string;
   thumbnailPath?: string;
+  captionsPath?: string;
+  imageCredit?: string;
   videoPath?: string;
 }
 

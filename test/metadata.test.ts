@@ -32,3 +32,14 @@ describe("clampBytes", () => {
     expect(out.length).toBeGreaterThan(1000);
   });
 });
+
+describe("withCredit", () => {
+  it("keeps the whole credit when the description is near the byte limit", async () => {
+    const { withCredit } = await import("../src/pipelineOrchestrator.js");
+    const { LIMITS } = await import("../src/metadataGenerator.js");
+    const credit = 'Image: "Shani graha.JPG" by E. A. Rodrigues, Public domain, via Wikimedia Commons (https://commons.wikimedia.org/wiki/File:Shani_graha.JPG)';
+    const out = withCredit("शनि ".repeat(2000), credit);
+    expect(out.endsWith(credit)).toBe(true);
+    expect(Buffer.byteLength(out)).toBeLessThanOrEqual(LIMITS.description);
+  });
+});

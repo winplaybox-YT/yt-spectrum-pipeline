@@ -47,7 +47,7 @@ const schema = z.object({
   OPENAI_TEXT_MODEL: z.string().default("gpt-4o-mini"),
 
   // Image generation
-  IMAGE_PROVIDER: z.enum(["gemini", "openai", "procedural"]).default("gemini"),
+  IMAGE_PROVIDER: z.enum(["gemini", "openai", "commons", "procedural"]).default("commons"),
   GEMINI_IMAGE_MODEL: z.string().default("gemini-2.5-flash-image"),
   /** When Gemini image quota (HTTP 429) is exhausted on every model, render procedural art instead of failing. */
   IMAGE_QUOTA_FALLBACK: bool.default("true"),
@@ -65,6 +65,12 @@ const schema = z.object({
   REMOTION_CRF: int(20),
   REMOTION_TIMEOUT_MS: int(120_000),
   SPECTRUM_SAMPLE_RATE: int(22050),
+
+  // Lyrics captions (faster-whisper word timings; needs `pip install faster-whisper`)
+  CAPTIONS: bool.default("true"),
+  WHISPER_MODEL: z.string().default("small"),
+  WHISPER_LANGUAGE: str,
+  PYTHON: z.string().default("python3"),
 
   // Runtime
   WORK_DIR: z.string().default("./work"),

@@ -13,7 +13,7 @@ Standalone: does not touch the existing Remotion channel pipeline or OVD code; i
 | State | Stage | Module |
 |---|---|---|
 | `pending` → `audio_ready` | Source metadata (YouTube Data API, falls back to OVD), MP3 via OVD `POST /api/resolve` → `POST /api/jobs {action:"mp3"}` → poll `GET /api/jobs/{id}` → `GET /api/jobs/{id}/file` | `youtubeSource.ts`, `ovdClient.ts` |
-| → `assets_generated` | New title / description / tags / 2–5 word thumbnail headline; poster (no text) + thumbnail (headline rendered by Remotion) | `metadataGenerator.ts`, `imageGenerator.ts` |
+| → `assets_generated` | New title / description / tags / 2–5 word thumbnail headline + the song's subject (e.g. the deity); word-timed lyrics captions (faster-whisper, then Gemini fixes misheard lyrics); poster (no text) + thumbnail (headline rendered by Remotion) | `metadataGenerator.ts`, `captions.ts`, `imageGenerator.ts` |
 | → `rendered` | `bundle` + `selectComposition` + `renderMedia` (H.264 + AAC 320k, 30 fps, duration = MP3 length) | `remotion/` |
 | → `uploaded` | `videos.insert` (OAuth, auto refresh) | `youtubePublisher.ts` |
 | → `scheduled` / `published` | `thumbnails.set`, verify `privacyStatus`/`publishAt` | `youtubePublisher.ts` |
@@ -42,6 +42,10 @@ Fill in `.env`:
 | `YT_REFRESH_TOKEN` | `npm run pipeline -- auth` (open the printed URL, choose the target channel) |
 | `YOUTUBE_API_KEY` | Optional; used for reading source channels. Without it the OAuth client is used |
 | `API_TOKEN`, `WEBHOOK_SECRET` | Any random strings, only for `serve` |
+
+**Free poster art (`IMAGE_PROVIDER=commons`, default):** the subject's best freely licensed painting from Wikimedia Commons (CC0 / public domain / CC BY(-SA); NC/ND skipped). Off-topic hits are rejected, paintings beat temple photos, and Gemini's free text model (vision) picks the candidate without text/watermarks. The full image sits in the upper part over a blurred copy, and the credit line is appended to the description. `gemini`/`openai` = AI art (needs image quota), falling back to Commons on quota errors.
+
+**Captions (`CAPTIONS=true`):** needs `pip install -r requirements.txt` (`faster-whisper`). Runs without VAD (VAD drops sung vocals) and filters by confidence; karaoke lines render between the spectrum and the Shorts/player UI. Without Python/faster-whisper the video renders without captions. `WHISPER_MODEL` (`small` default), `WHISPER_LANGUAGE` (e.g. `hi`).
 
 Custom thumbnails require a phone-verified channel; otherwise the video still uploads and the job notes the thumbnail error.
 
