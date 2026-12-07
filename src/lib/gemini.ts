@@ -1,5 +1,5 @@
 import { fetchWithTimeout, jsonOrThrow } from "./http.js";
-import { HttpError } from "./retry.js";
+import { HttpError, isRetryable } from "./retry.js";
 
 const API = "https://generativelanguage.googleapis.com/v1beta";
 
@@ -72,18 +72,19 @@ export async function geminiGenerate<T>(opts: {
   } catch (err) {
     if (!switchable(err)) throw err;
     const others = (await listModels(opts.key, opts.kind)).filter((m) => m !== opts.primary).slice(0, opts.maxFallbacks ?? 3);
-    let last = err;
+    const errors = [err];
     let from = opts.primary;
     for (const model of others) {
-      opts.onFallback?.(from, model, last);
+      opts.onFallback?.(from, model, errors.at(-1));
       try {
         return await call(model);
       } catch (e) {
         if (!switchable(e)) throw e;
-        last = e;
+        errors.push(e);
         from = model;
       }
     }
-    throw last;
+    // Surface a transient error if any model had one, so the stage retry still runs.
+    throw errors.find(isRetryable) ?? err;
   }
 }

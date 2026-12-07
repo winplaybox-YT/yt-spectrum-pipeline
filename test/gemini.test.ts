@@ -65,3 +65,19 @@ describe("geminiGenerate discovery", () => {
     await expect(geminiGenerate<{ ok: boolean }>(opts)).resolves.toEqual({ ok: true });
   });
 });
+
+describe("geminiGenerate errors", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
+
+  it("keeps the transient primary error when fallbacks are missing", async () => {
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (url.includes("/models?")) return json(200, { models: [m("gemini-3.8-flash-lite")] });
+      if (url.includes("gemini-3.8-flash:")) return json(503, { error: { message: "high demand" } });
+      return json(404, { error: { message: "not found" } });
+    });
+    await expect(
+      geminiGenerate({ key: "k4", primary: "gemini-3.8-flash", kind: "text", body: {}, what: "t", timeoutMs: 1000 }),
+    ).rejects.toMatchObject({ status: 503 });
+  });
+});
