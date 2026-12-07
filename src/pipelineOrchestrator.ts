@@ -11,7 +11,7 @@ import { OvdClient } from "./ovdClient.js";
 import { probeDurationSeconds, renderVideo } from "./remotion/renderVideo.js";
 import { JobStore, idempotencyKey, type JobOptions, type StoredJob } from "./jobStore.js";
 import { QuotaDeferredError, YouTubePublisher } from "./youtubePublisher.js";
-import { YouTubeSource, parseYouTubeUrl, videoUrl, type IncludeFilter } from "./youtubeSource.js";
+import { YouTubeSource, isShort, parseYouTubeUrl, videoUrl, type IncludeFilter } from "./youtubeSource.js";
 import type { AspectRatio, JobState, RatioOption } from "./types.js";
 
 export interface EnqueueRequest {
@@ -64,7 +64,10 @@ export class PipelineOrchestrator {
     const items: Array<{ videoId: string; url: string; isShort?: boolean }> = [];
     for (const u of req.urls) {
       const ref = parseYouTubeUrl(u);
-      if (ref.kind === "video") items.push({ videoId: ref.videoId, url: videoUrl(ref.videoId, ref.shortUrl), isShort: ref.shortUrl || undefined });
+      if (ref.kind === "video") {
+        const short = ref.shortUrl || ((req.ratio ?? "auto") === "auto" && (await isShort(ref.videoId)));
+        items.push({ videoId: ref.videoId, url: videoUrl(ref.videoId, short), isShort: short || undefined });
+      }
       else {
         if (!YouTubeSource.available(this.cfg)) throw new PermanentError("Channel/playlist URLs need YOUTUBE_API_KEY or YouTube OAuth credentials to list videos");
         const src = new YouTubeSource(this.cfg);
