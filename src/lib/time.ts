@@ -43,6 +43,7 @@ export const DAILY_SLOTS = ["08:00", "13:00", "19:30"];
  * latest future schedule in `existing`.
  */
 export function nextSlot(existing: string[], now: number, zone: string, slots: string[] = DAILY_SLOTS): string {
+  if (!DateTime.now().setZone(zone).isValid) throw new Error(`invalid time zone: ${zone}`);
   const future = existing.map((s) => Date.parse(s)).filter((t) => Number.isFinite(t) && t > now);
   const after = Math.max(now + 30 * 60_000 - 1, ...future);
   const times = slots
