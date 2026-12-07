@@ -46,6 +46,16 @@ jobs:
               await say(`❌ Kitne videos me sirf number do (\`${limit}\`).`);
               return;
             }
+            // One run per channel runs at a time and GitHub keeps only one waiting behind it: a third would cancel the waiting one.
+            const waiting = [];
+            for (const status of ["queued", "pending", "waiting", "requested"]) {
+              const { data } = await github.rest.actions.listWorkflowRuns({ ...context.repo, workflow_id: "repurpose.yml", status, per_page: 100 });
+              waiting.push(...data.workflow_runs.filter((r) => r.display_title.startsWith(`repurpose ${channel} `)));
+            }
+            if (waiting.length) {
+              await say(`⏳ **${channel}** ka ek run pehle se line me hai (${waiting[0].html_url}). Wo shuru ho jaye, tab naya issue banao.`);
+              return;
+            }
             const { data: repo } = await github.rest.repos.get(context.repo);
             await github.rest.actions.createWorkflowDispatch({
               ...context.repo,

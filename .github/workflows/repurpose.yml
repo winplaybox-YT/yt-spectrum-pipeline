@@ -1,4 +1,5 @@
 name: repurpose
+run-name: repurpose ${{ inputs.channel }} ${{ inputs.url }}
 
 # Manual only (ecosystem-hub audit: secrets run only on schedule/workflow_dispatch).
 # YouTube URL/channel -> MP3 via the OVD worker -> Gemini metadata + poster/thumbnail -> Remotion spectrum video -> upload/schedule.
@@ -215,17 +216,18 @@ jobs:
             const run = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
             const upload = process.env.IN_UPLOAD === "true";
             const ok = process.env.OUTCOME === "success";
+            const deferred = upload ? jobs.filter((j) => j.deferredUntil && !j.youtubeUrl) : [];
             const rows = jobs.map((j) => {
               const title = (j.metadata?.title || j.source?.title || j.sourceUrl).replace(/\|/g, "/");
-              const result = j.youtubeUrl ? `[YouTube](${j.youtubeUrl})${j.publishAt ? ` (schedule ${j.publishAt})` : ""}` : j.state === "failed" ? `❌ ${String(j.attempts?.at(-1)?.error || "failed").slice(0, 120).replace(/\|/g, "/")}` : j.state;
+              const result = j.youtubeUrl ? `[YouTube](${j.youtubeUrl})${j.publishAt ? ` (schedule ${j.publishAt})` : ""}` : j.deferredUntil ? `⏸ quota, ${j.deferredUntil} ke baad` : j.state === "failed" ? `❌ ${String(j.attempts?.at(-1)?.error || "failed").slice(0, 120).replace(/\|/g, "/")}` : j.state;
               return `| ${title} | ${j.ratio} | ${result} |`;
             });
             const lines = [
-              ok ? "✅ Ho gaya." : "❌ Run fail hua, log dekho.",
+              !ok ? "❌ Run fail hua, log dekho." : deferred.length ? `⏸ ${deferred.length} video YouTube quota ki wajah se ruke hain. ${deferred.map((j) => j.deferredUntil).sort()[0]} (UTC) ke baad is run ko Actions me **Re-run** karo; wahin se aage badhega.` : "✅ Ho gaya.",
               "",
               ...(rows.length ? ["| Video | Ratio | Result |", "|---|---|---|", ...rows, ""] : []),
               upload ? `Run: ${run}` : `Video, poster, thumbnail, captions aur title/description: ${run} → **Artifacts → spectrum-renders** (7 din).`,
             ];
             const issue_number = Number(process.env.REQUEST);
             await github.rest.issues.createComment({ ...context.repo, issue_number, body: lines.join("\n") });
-            if (ok) await github.rest.issues.update({ ...context.repo, issue_number, state: "closed" });
+            if (ok && !deferred.length) await github.rest.issues.update({ ...context.repo, issue_number, state: "closed" });
