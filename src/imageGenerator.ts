@@ -4,6 +4,7 @@ import sharp from "sharp";
 import type { Config } from "./config.js";
 import type { Logger } from "./logger.js";
 import { fetchWithTimeout, jsonOrThrow } from "./lib/http.js";
+import { geminiGenerate } from "./lib/gemini.js";
 import { PermanentError } from "./lib/retry.js";
 import { renderThumbnail } from "./remotion/renderVideo.js";
 import { THUMBNAIL_DIMENSIONS, VIDEO_DIMENSIONS, type AspectRatio, type GeneratedMetadata } from "./types.js";
@@ -86,17 +87,18 @@ export class ImageGenerator {
   }
 
   private async geminiImage(prompt: string, ratio: AspectRatio): Promise<Buffer> {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(this.cfg.GEMINI_IMAGE_MODEL)}:generateContent`;
-    const res = await fetchWithTimeout(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": this.geminiKey() },
-      body: JSON.stringify({
+    const body = await geminiGenerate<{ candidates?: Array<{ content?: { parts?: Array<{ inlineData?: { data?: string } }> } }> }>({
+      key: this.geminiKey(),
+      primary: this.cfg.GEMINI_IMAGE_MODEL,
+      kind: "image",
+      what: "Gemini image",
+      timeoutMs: 180_000,
+      body: {
         contents: [{ role: "user", parts: [{ text: prompt }] }],
         generationConfig: { responseModalities: ["IMAGE"], imageConfig: { aspectRatio: ratio } },
-      }),
-      timeoutMs: 180_000,
+      },
+      onFallback: (from, to, err) => this.log.warn({ from, to, err: String(err) }, "Gemini image model unavailable; trying another"),
     });
-    const body = await jsonOrThrow<{ candidates?: Array<{ content?: { parts?: Array<{ inlineData?: { data?: string } }> } }> }>(res, "Gemini image");
     const b64 = body.candidates?.[0]?.content?.parts?.find((p) => p.inlineData?.data)?.inlineData?.data;
     if (!b64) throw new Error("Gemini returned no image");
     return Buffer.from(b64, "base64");
