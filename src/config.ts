@@ -41,14 +41,14 @@ const schema = z.object({
   // Text generation
   LLM_PROVIDER: z.enum(["gemini", "openai", "template"]).default("gemini"),
   GEMINI_API_KEY: str,
-  GEMINI_TEXT_MODEL: z.string().default("gemini-2.5-flash"),
+  GEMINI_TEXT_MODEL: z.string().default("gemini-3.8-flash"),
   OPENAI_API_KEY: str,
   OPENAI_BASE_URL: z.string().url().default("https://api.openai.com/v1"),
   OPENAI_TEXT_MODEL: z.string().default("gpt-4o-mini"),
 
   // Image generation
   IMAGE_PROVIDER: z.enum(["gemini", "openai", "procedural"]).default("gemini"),
-  GEMINI_IMAGE_MODEL: z.string().default("imagen-4.0-generate-001"),
+  GEMINI_IMAGE_MODEL: z.string().default("gemini-2.5-flash-image"),
   OPENAI_IMAGE_MODEL: z.string().default("gpt-image-1"),
 
   // Channel context used by the metadata prompt
