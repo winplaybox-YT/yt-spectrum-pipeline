@@ -241,7 +241,8 @@ export class PipelineOrchestrator {
       }
       case "assets_generated": {
         const { audioPath, posterPath } = job.assets;
-        if (!fileOk(audioPath) || !fileOk(posterPath)) throw new PermanentError("audio/poster missing; retry the job from the start");
+        // Work files are gone (cache evicted; the job record came from the state branch): rebuild them, keeping the metadata.
+        if (!fileOk(audioPath) || !fileOk(posterPath)) return this.store.setState(job.id, "pending");
         const videoPath = path.join(dir, "video.mp4");
         if (!fileOk(videoPath, 10_000)) {
           await renderVideo({
@@ -261,7 +262,8 @@ export class PipelineOrchestrator {
         return this.store.setState(job.id, "rendered", { assets: { ...job.assets, videoPath } });
       }
       case "rendered": {
-        if (!job.metadata || !fileOk(job.assets.videoPath)) throw new PermanentError("rendered video missing");
+        if (!job.metadata) throw new PermanentError("metadata missing");
+        if (!fileOk(job.assets.videoPath)) return this.store.setState(job.id, "pending");
         const r = await this.yt().upload({ videoPath: job.assets.videoPath, metadata: job.metadata, publishAt: job.publishAt, existingVideoId: job.youtubeVideoId, language: job.source?.language, notBefore: job.createdAt });
         return this.store.setState(job.id, "uploaded", { youtubeVideoId: r.videoId, youtubeUrl: r.url, publishAt: r.publishAt ?? job.publishAt, deferredUntil: undefined, lastError: undefined });
       }

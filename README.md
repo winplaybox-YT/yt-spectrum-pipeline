@@ -20,7 +20,7 @@ Secrets are winplaybox-YT org secrets shared with this repo (names tracked in [e
 | `OVD_WORKER_KEY` | every run (MP3 via the OVD worker; URL from variable `OVD_WORKER_URL`, default `https://worker.winplaybox.in`) |
 | `YT_TOKEN_<CHANNEL>` + `YT_TOKEN_<CHANNEL>_CLIENT` (or `YT_CLIENT_SECRET_JSON`) | uploads, and channel/playlist URLs |
 
-Render-only runs (Upload = Nahi) attach the video, poster, thumbnail, captions and metadata as the `spectrum-renders` artifact for 7 days. Upload runs keep job state in the Actions cache per channel, so re-running a channel URL continues with the next videos and never uploads twice.
+Render-only runs (Upload = Nahi) attach the video, poster, thumbnail, captions and metadata as the `spectrum-renders` artifact for 7 days. Upload runs keep the job records per channel on the `spectrum-state` branch (in-flight renders in the Actions cache), so re-running a channel URL continues with the next videos and never uploads twice, even after the cache is evicted.
 
 ## Pipeline
 
