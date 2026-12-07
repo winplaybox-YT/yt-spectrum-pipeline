@@ -110,6 +110,16 @@ export class YouTubePublisher {
   }
 
   async upload(input: UploadInput): Promise<UploadResult> {
+    try {
+      return await this.uploadOnce(input);
+    } catch (err) {
+      const reason = quotaReason(err);
+      if (reason && !(err instanceof QuotaDeferredError)) throw new QuotaDeferredError(`YouTube ${reason}`, nextQuotaReset());
+      throw err;
+    }
+  }
+
+  private async uploadOnce(input: UploadInput): Promise<UploadResult> {
     const existing = await this.findExisting(input);
     if (existing) {
       this.log.info({ videoId: existing }, "video already on channel; reusing (idempotent)");
@@ -174,6 +184,8 @@ export class YouTubePublisher {
     try {
       await this.yt.thumbnails.set({ videoId, media: { mimeType: "image/jpeg", body: fs.createReadStream(file) } });
     } catch (err) {
+      const reason = quotaReason(err);
+      if (reason) throw new QuotaDeferredError(`YouTube ${reason}`, nextQuotaReset());
       const code = (err as { code?: number }).code;
       if (code === 403) throw new PermanentError(`thumbnails.set forbidden: verify the channel for custom thumbnails (${(err as Error).message})`);
       throw err;
