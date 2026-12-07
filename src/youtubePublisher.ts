@@ -81,6 +81,17 @@ function quotaReason(err: unknown): string | undefined {
   return reasons.find((r) => ["quotaExceeded", "uploadLimitExceeded", "dailyLimitExceeded", "rateLimitExceeded"].includes(r));
 }
 
+/** Turn a YouTube quota error into a deferral (retry after the daily reset) instead of a failure. */
+export async function deferOnQuota<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (err) {
+    const reason = quotaReason(err);
+    if (reason && !(err instanceof QuotaDeferredError)) throw new QuotaDeferredError(`YouTube ${reason}`, nextQuotaReset());
+    throw err;
+  }
+}
+
 export class YouTubePublisher {
   private readonly yt: youtube_v3.Youtube;
   readonly quota: UploadQuota;
@@ -94,7 +105,7 @@ export class YouTubePublisher {
   }
 
   async exists(videoId: string): Promise<boolean> {
-    return !!(await this.yt.videos.list({ part: ["id"], id: [videoId] })).data.items?.length;
+    return deferOnQuota(async () => !!(await this.yt.videos.list({ part: ["id"], id: [videoId] })).data.items?.length);
   }
 
   /** Find a video already uploaded by an earlier attempt (by stored id, else by exact title among recent uploads). */
@@ -115,13 +126,7 @@ export class YouTubePublisher {
   }
 
   async upload(input: UploadInput): Promise<UploadResult> {
-    try {
-      return await this.uploadOnce(input);
-    } catch (err) {
-      const reason = quotaReason(err);
-      if (reason && !(err instanceof QuotaDeferredError)) throw new QuotaDeferredError(`YouTube ${reason}`, nextQuotaReset());
-      throw err;
-    }
+    return deferOnQuota(() => this.uploadOnce(input));
   }
 
   private async uploadOnce(input: UploadInput): Promise<UploadResult> {
