@@ -1,6 +1,7 @@
 import type { Config } from "./config.js";
 import type { Logger } from "./logger.js";
 import { fetchWithTimeout, jsonOrThrow } from "./lib/http.js";
+import { geminiGenerate } from "./lib/gemini.js";
 import { PermanentError } from "./lib/retry.js";
 import type { AspectRatio, GeneratedMetadata, SourceMetadata } from "./types.js";
 
@@ -127,17 +128,18 @@ export class MetadataGenerator {
 
   private async gemini(prompt: string): Promise<Partial<GeneratedMetadata>> {
     if (!this.cfg.GEMINI_API_KEY) throw new PermanentError("GEMINI_API_KEY is not set (or use LLM_PROVIDER=openai|template)");
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(this.cfg.GEMINI_TEXT_MODEL)}:generateContent`;
-    const res = await fetchWithTimeout(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": this.cfg.GEMINI_API_KEY },
-      body: JSON.stringify({
+    const body = await geminiGenerate<{ candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> }>({
+      key: this.cfg.GEMINI_API_KEY,
+      primary: this.cfg.GEMINI_TEXT_MODEL,
+      kind: "text",
+      what: "Gemini metadata",
+      timeoutMs: 120_000,
+      body: {
         contents: [{ role: "user", parts: [{ text: prompt }] }],
         generationConfig: { responseMimeType: "application/json", responseSchema: SCHEMA, temperature: 0.8 },
-      }),
-      timeoutMs: 120_000,
+      },
+      onFallback: (from, to, err) => this.log.warn({ from, to, err: String(err) }, "Gemini text model unavailable; trying another"),
     });
-    const body = await jsonOrThrow<{ candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> }>(res, "Gemini metadata");
     const text = body.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
     return parseJsonLoose(text);
   }

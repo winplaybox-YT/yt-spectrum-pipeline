@@ -142,6 +142,8 @@ export class PipelineOrchestrator {
         try {
           job = await withRetry(() => this.step(job, log), {
             retries: this.cfg.STAGE_MAX_RETRIES,
+            baseMs: 5000,
+            maxMs: 120_000,
             onRetry: (err, attempt, delayMs) => log.warn({ stage, attempt, delayMs, err: String(err) }, "stage failed; retrying"),
           });
           log.info({ from: stage, to: job.state }, "stage complete");
