@@ -1,0 +1,8 @@
+{
+  "url": "https://www.youtube.com/@SomeChannel",
+  "include": "all",
+  "schedule": "2026-12-10 18:00",
+  "timezone": "Asia/Kolkata",
+  "interval": "4h",
+  "limit": 20
+}
