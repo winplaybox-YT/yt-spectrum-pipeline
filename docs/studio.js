@@ -594,6 +594,10 @@ function makeTitles() {
   const d = subject();
   const short = ratio() === "9:16" ? " #Shorts" : "";
   titleOpts = raw ? [`${raw} | Lyrics${short}`, `${raw} 🙏 ${d.hi}${short}`, `${d.en} Bhajan with Lyrics | ${raw}`.slice(0, 100 - short.length) + short].map((o) => o.slice(0, 100)) : [];
+  if (state.titleIdx >= 0) {
+    if (titleOpts[state.titleIdx]) $("title").value = titleOpts[state.titleIdx];
+    else (state.titleIdx = -1), ($("title").value = "");
+  }
   const all = [["Auto: AI title banayega (source se)", -1], ...titleOpts.map((o, i) => [o, i])];
   $("titles").innerHTML = all
     .map(([t, i]) => `<label class="${state.titleIdx === i ? "on" : ""}"><input type="radio" name="title" value="${i}" ${state.titleIdx === i ? "checked" : ""}><span class="t">${esc(t)}</span><span class="len">${i < 0 ? "" : `${t.length} / 100`}</span></label>`)
