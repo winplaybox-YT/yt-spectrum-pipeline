@@ -2,12 +2,20 @@
 // Used from actions/github-script: require(...)({ github, context, id, status, jobs, upload }).
 const BRANCH = "spectrum-uploads";
 
+function isPublicLink(j) {
+  if (!j.youtubeUrl) return false;
+  if (j.publishAt) return Date.parse(j.publishAt) <= Date.now();
+  return (j.options?.studio?.privacy ?? process.env.YT_IMMEDIATE_PRIVACY ?? "public") === "public";
+}
+
 function rows(jobs) {
   return jobs.map((j) => ({
     state: j.state,
     ratio: j.ratio,
-    title: j.metadata?.title || j.source?.title || j.sourceUrl,
-    youtubeUrl: j.youtubeUrl,
+    title: !j.youtubeUrl || isPublicLink(j) ? j.metadata?.title || j.source?.title || j.sourceUrl : undefined,
+    // This branch is public: never publish the link of an unlisted/private upload or of a scheduled one before it goes live.
+    youtubeUrl: isPublicLink(j) ? j.youtubeUrl : undefined,
+    onYoutube: !!j.youtubeUrl || undefined,
     publishAt: j.publishAt,
     deferredUntil: j.deferredUntil,
     thumbnailSet: j.thumbnailSet,

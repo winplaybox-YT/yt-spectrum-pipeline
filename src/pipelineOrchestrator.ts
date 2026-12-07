@@ -108,10 +108,10 @@ export class PipelineOrchestrator {
       }
     }
     const gap = parseInterval(req.interval ?? "24h");
-    // "auto" = the next free daily slot after this store's latest future schedule.
-    const firstAt = req.schedule === "auto"
-      ? Date.parse(nextSlot(this.store.list().map((j) => j.publishAt).filter((p): p is string => !!p), Date.now(), tz, gap))
-      : req.schedule ? Date.parse(toUtcIso(req.schedule, tz)) : undefined;
+    // "auto" = each new video takes the next free daily slot after this store's latest future schedule.
+    const auto = req.schedule === "auto";
+    const taken = auto ? this.store.list().map((j) => j.publishAt).filter((p): p is string => !!p) : [];
+    const firstAt = !auto && req.schedule ? Date.parse(toUtcIso(req.schedule, tz)) : undefined;
     const options: JobOptions = { upload: req.upload !== false, audioFile: req.audioFile, title: req.title };
     const jobs: StoredJob[] = [];
     // `limit` caps NEW jobs, so re-running the same channel URL continues with the next videos (and resumes/retries known ones).
@@ -120,7 +120,10 @@ export class PipelineOrchestrator {
       const ratio: AspectRatio = req.ratio && req.ratio !== "auto" ? req.ratio : it.isShort ? "9:16" : "16:9";
       const known = this.store.get(idempotencyKey(it.videoId, ratio).slice(0, 16));
       if (!known && req.limit !== undefined && slot >= req.limit) continue;
-      const publishAt = firstAt !== undefined ? new Date(firstAt + gap * slot).toISOString().replace(/\.\d{3}Z$/, "Z") : undefined;
+      const publishAt = auto
+        ? known?.publishAt ?? nextSlot(taken, Date.now(), tz)
+        : firstAt !== undefined ? new Date(firstAt + gap * slot).toISOString().replace(/\.\d{3}Z$/, "Z") : undefined;
+      if (auto && !known) taken.push(publishAt!);
       let { job, created } = this.store.createOrGet({ videoId: it.videoId, sourceUrl: it.url, ratio, publishAt, options });
       if (created) slot++;
       else if (job.options.upload !== options.upload && !job.youtubeVideoId) job = this.store.update(job.id, { options: { ...job.options, upload: options.upload } });
@@ -146,7 +149,7 @@ export class PipelineOrchestrator {
     if (studio.posterFile) fs.copyFileSync(studio.posterFile, path.join(dir, `user-poster${path.extname(studio.posterFile).toLowerCase()}`));
     if (studio.thumbnailFile) fs.copyFileSync(studio.thumbnailFile, path.join(dir, `user-thumbnail${path.extname(studio.thumbnailFile).toLowerCase()}`));
     for (const f of ["poster.jpg", "poster-credit.txt", "thumbnail-base.jpg", "thumbnail.jpg", "video.mp4"]) fs.rmSync(path.join(dir, f), { force: true });
-    const options = { ...job.options, studio: { ...studio.options, userPoster: !!studio.posterFile, userThumbnail: !!studio.thumbnailFile } };
+    const options = { ...job.options, studio: { ...studio.options, userPoster: !!studio.posterFile, userThumbnail: !!studio.thumbnailFile, appliedAt: new Date().toISOString() } };
     const state: JobState = job.state === "pending" || !job.source ? "pending" : "audio_ready";
     const assets = { ...job.assets, posterPath: undefined, thumbnailBasePath: undefined, thumbnailPath: undefined, videoPath: undefined, imageCredit: undefined };
     return this.store.setState(job.id, state, { options, assets, metadata: undefined, failedStage: undefined, lastError: undefined, publishAt: publishAt ?? job.publishAt });
@@ -315,7 +318,7 @@ export class PipelineOrchestrator {
           const contrast = await measureContrast(posterPath!, job.ratio, spectrumPosition);
           log.info(contrast, "overlay contrast");
           await renderVideo({
-            style: { spectrumStyle: studio?.spectrumStyle ?? "mirror", spectrumPosition, scrim: contrast.scrim },
+            style: { spectrumStyle: studio?.spectrumStyle ?? "mirror", spectrumPosition, scrim: studio?.autoContrast === false ? 0.15 : contrast.scrim },
             jobId: job.id,
             ratio: job.ratio,
             audioPath,
@@ -346,7 +349,9 @@ export class PipelineOrchestrator {
           privacy: job.options.studio?.privacy,
           existingVideoId: job.youtubeVideoId,
           language: job.source?.language,
-          notBefore: job.createdAt,
+          // A studio request can retitle an old job: only reuse a same-title upload made for this request.
+          notBefore: job.options.studio?.appliedAt ?? job.createdAt,
+          aiDisclosure: job.options.studio?.aiDisclosure,
           // Saved before the status check, so a quota error there can't lose the id (and cause a re-upload).
           onUploaded: (youtubeVideoId) => void this.store.update(job.id, { youtubeVideoId }),
         });

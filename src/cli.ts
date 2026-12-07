@@ -24,7 +24,7 @@ const HELP = `yt-spectrum-pipeline
       --audio-file x.mp3         use a local mp3 instead of OVD (testing)
       --title "..."              source title for --audio-file runs without OVD/YouTube keys
       --studio dir               Song to Short Studio request folder (request.json + optional poster/thumbnail image)
-      --schedule auto            next free daily slot (18:00 in --tz, or --interval after the latest scheduled video)
+      --schedule auto            next free daily slot (08:00 / 13:00 / 19:30 in --tz, after the latest scheduled video)
   list <channel-url>  Preview what a channel expands to (no jobs created)
   status [jobId]      Show jobs
   retry <jobId>       Re-run a failed job from its failed stage

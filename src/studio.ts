@@ -16,6 +16,8 @@ const RequestSchema = z.object({
   spectrumPosition: z.enum(SPECTRUM_POSITIONS).optional(),
   captions: z.boolean().optional(),
   privacy: z.enum(["public", "unlisted", "private"]).optional(),
+  autoContrast: z.boolean().optional(),
+  aiDisclosure: z.boolean().optional(),
 });
 
 export interface StudioRequest {
@@ -54,6 +56,8 @@ export function loadStudioRequest(dir: string): StudioRequest {
       spectrumPosition: raw.spectrumPosition,
       captions: raw.captions,
       privacy: raw.privacy,
+      autoContrast: raw.autoContrast,
+      aiDisclosure: raw.aiDisclosure,
       userPoster: !!posterFile,
       userThumbnail: !!thumbnailFile,
     },

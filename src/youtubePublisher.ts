@@ -66,6 +66,8 @@ export interface UploadInput {
   language?: string;
   /** Only reuse a same-title upload added on/after this time (the job's creation). */
   notBefore?: string;
+  /** Sets status.containsSyntheticMedia (altered or synthetic content disclosure). */
+  aiDisclosure?: boolean;
   /** Called as soon as YouTube returns the new video's id. */
   onUploaded?: (videoId: string) => void;
 }
@@ -145,6 +147,7 @@ export class YouTubePublisher {
     const status: youtube_v3.Schema$VideoStatus = scheduled
       ? { privacyStatus: "private", publishAt: input.publishAt, selfDeclaredMadeForKids: this.cfg.YT_MADE_FOR_KIDS === true, embeddable: true }
       : { privacyStatus: input.privacy ?? this.cfg.YT_IMMEDIATE_PRIVACY, selfDeclaredMadeForKids: this.cfg.YT_MADE_FOR_KIDS === true, embeddable: true };
+    if (input.aiDisclosure !== undefined) Object.assign(status, { containsSyntheticMedia: input.aiDisclosure });
     const size = fs.statSync(input.videoPath).size;
     let lastPct = -10;
     let res;

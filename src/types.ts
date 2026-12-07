@@ -114,6 +114,12 @@ export interface StudioOptions {
   captions?: boolean;
   /** Visibility of an immediate upload (a scheduled one is private until publishAt). */
   privacy?: Privacy;
+  /** false = no image-based scrim (a light fixed one). */
+  autoContrast?: boolean;
+  /** Declare altered/synthetic visuals to YouTube (status.containsSyntheticMedia). */
+  aiDisclosure?: boolean;
+  /** When this request was attached to the job (same-title uploads before it are not reused). */
+  appliedAt?: string;
   /** The user uploaded these images; they replace the generated ones. */
   userPoster?: boolean;
   userThumbnail?: boolean;

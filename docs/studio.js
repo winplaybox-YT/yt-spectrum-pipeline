@@ -1,20 +1,38 @@
-// Song to Short Studio: a static GitHub Pages front end for the repurpose workflow.
+// Song to Short Studio: a static GitHub Pages front end for the repurpose workflow (design: Claude "Song to Short Studio - Steps").
 // Uploads the optional poster/thumbnail + request.json to requests/<id>/ on the spectrum-uploads branch,
 // dispatches repurpose.yml with studio=<id>, then polls the run and requests/<id>/result.json.
 const OWNER = "winplaybox-YT";
 const REPO = "yt-spectrum-pipeline";
 const BRANCH = "spectrum-uploads";
 const API = "https://api.github.com";
+const MAX_IMAGE = 10 * 1024 * 1024;
 const $ = (id) => document.getElementById(id);
 const store = { get: (k) => localStorage.getItem(`studio.${k}`), set: (k, v) => (v == null ? localStorage.removeItem(`studio.${k}`) : localStorage.setItem(`studio.${k}`, v)) };
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+/** Only https links to YouTube / this repo's runs are rendered as links (result.json lives on a public branch). */
+const safeLink = (u, text) => {
+  try {
+    const url = new URL(u);
+    const ok = url.protocol === "https:" && ["youtu.be", "www.youtube.com", "youtube.com", "studio.youtube.com", "github.com"].includes(url.hostname);
+    return ok ? `<a href="${esc(url.href)}" target="_blank" rel="noopener noreferrer">${esc(text ?? url.href)}</a>` : esc(text ?? "");
+  } catch {
+    return esc(text ?? "");
+  }
+};
+const bytes = (s) => new TextEncoder().encode(s).length;
 
 const state = {
-  step: 1,
+  view: 0,
   token: store.get("token"),
   login: "",
   source: null, // { url, videoId, short, title, author, thumb }
-  images: { poster: null, thumbnail: null }, // { file, url, ext, contrast? }
+  images: { poster: null, thumbnail: null }, // { file, url, ext, el }
+  mode: { poster: "mine", thumbnail: "mine" },
   titleIdx: -1,
+  tags: [],
+  autoContrast: true,
+  aiDisclosure: null, // null = follow uploads
+  busy: false,
 };
 
 // ---------- GitHub API ----------
@@ -46,9 +64,9 @@ async function ensureBranch() {
 }
 
 const b64 = (buf) => {
-  const bytes = new Uint8Array(buf);
+  const arr = new Uint8Array(buf);
   let s = "";
-  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  for (let i = 0; i < arr.length; i += 0x8000) s += String.fromCharCode(...arr.subarray(i, i + 0x8000));
   return btoa(s);
 };
 const b64text = (t) => b64(new TextEncoder().encode(t));
@@ -79,7 +97,6 @@ function tokenLink() {
   const p = new URLSearchParams({ name: "Song to Short Studio", description: "Studio page: upload images + start the repurpose workflow (yt-spectrum-pipeline only)", target_name: OWNER, expires_in: "365", contents: "write", actions: "write" });
   return `https://github.com/settings/personal-access-tokens/new?${p}`;
 }
-
 async function login() {
   $("tokenLink").href = tokenLink();
   if (!state.token) return showLogin(true);
@@ -87,11 +104,6 @@ async function login() {
     const [user, repo] = await Promise.all([gh("/user"), gh(`/repos/${OWNER}/${REPO}`)]);
     if (!repo.permissions?.push) throw new Error(`Token ko ${REPO} pe write access nahi hai`);
     state.login = user.login;
-    $("who").innerHTML = `Myself: <b>@${user.login}</b> <button id="logout">Logout</button>`;
-    $("logout").onclick = () => {
-      store.set("token", null);
-      location.reload();
-    };
     showLogin(false);
   } catch (e) {
     $("loginMsg").textContent = `Token nahi chala: ${e.message}`;
@@ -102,7 +114,13 @@ async function login() {
 }
 function showLogin(on) {
   $("login").classList.toggle("hidden", !on);
-  if (on) $("who").innerHTML = `<span>Login nahi hai</span>`;
+  $("who").innerHTML = on ? `Login nahi hai` : `Logged in as <b>Myself</b> (@${esc(state.login)}) <button id="logout">Logout</button>`;
+  if (!on)
+    $("logout").onclick = () => {
+      store.set("token", null);
+      location.reload();
+    };
+  refreshChecks();
 }
 $("tokenSave").onclick = () => {
   const t = $("tokenInput").value.trim();
@@ -113,36 +131,55 @@ $("tokenSave").onclick = () => {
   login();
 };
 
-// ---------- stepper ----------
-const STEPS = ["Source", "Images", "Poster overlay", "YT details", "Publish"];
-function renderStepper() {
-  $("stepper").innerHTML = STEPS.map((n, i) => `<button data-s="${i + 1}" class="${state.step === i + 1 ? "on" : ""}"><b>${i + 1}. ${n}</b><span class="st">${stepStatus(i + 1)}</span></button>`).join("");
-  $("stepper").querySelectorAll("button").forEach((b) => (b.onclick = () => go(Number(b.dataset.s))));
+// ---------- navigation ----------
+const STEPS = ["Source", "Images", "Poster", "Details", "Publish"];
+const OVERVIEW = [
+  ["1", "Source URL", "Myself select karo, requirement batao, us hisaab se URL paste karo.", "u"],
+  ["2", "Images", "Thumbnail aur poster ka AI prompt copy karo, image banao, dono upload karo. Optional.", "u"],
+  ["3", "Poster + overlay", "Poster video ka background. Upar spectrum aur caption, kisi bhi image par readable.", "w"],
+  ["4", "YT details", "Title, description, tags, hashtags auto. Tum sirf edit ya approve karo.", "w"],
+  ["5", "Publish", "Render, upload, thumbnail set, aur schedule. Status live dikhta hai.", "w"],
+  ["+", "Auto mode", "Auto slots chuno to har naya video agle khaali slot (08:00, 13:00, 19:30 IST) par apne aap jaata hai.", "w"],
+];
+$("overview").innerHTML = OVERVIEW.map(
+  ([n, t, b, w]) => `<div class="card ov"><div class="between"><div class="n">${n}</div><div class="who-chip ${w}">${w === "u" ? "Tum" : "Workflow"}</div></div><div class="t">${t}</div><div class="b">${b}</div></div>`,
+).join("");
+function stepDone(n) {
+  if (n === 1) return !!state.source && $("rights").checked;
+  if (n === 2) return !!(state.images.poster || state.images.thumbnail) || (state.mode.poster === "auto" && state.mode.thumbnail === "auto");
+  return false;
 }
-function stepStatus(n) {
-  if (n === 1) return state.source ? "✓ " + (state.source.short ? "Short" : "Video") : "URL do";
-  if (n === 2) return [state.images.thumbnail ? "thumb ✓" : "thumb auto", state.images.poster ? "poster ✓" : "poster auto"].join(" · ");
-  if (n === 3) return `${seg("style")} · ${seg("position") === "bottom" ? "neeche" : "beech"}`;
-  if (n === 4) return $("title").value.trim() ? "title ✓" : "AI details";
-  return { now: "Abhi", schedule: "Schedule", auto: "Auto slot" }[seg("when")];
+function renderHeader() {
+  const onOverview = state.view === 0;
+  $("who").classList.toggle("hidden", !onOverview);
+  $("stepper").classList.toggle("hidden", onOverview);
+  $("stepper").innerHTML = STEPS.map((n, i) => `<button data-go="${i + 1}" class="${state.view === i + 1 ? "on" : stepDone(i + 1) ? "done" : ""}">${i + 1} ${n}</button>`).join("");
 }
 function go(n) {
-  state.step = Math.max(1, Math.min(5, n));
-  document.querySelectorAll(".step").forEach((s) => s.classList.toggle("on", Number(s.dataset.step) === state.step));
-  renderStepper();
-  if (state.step === 3) drawPreview();
-  if (state.step === 4) refreshChecks();
-  if (state.step === 5) refreshPublish();
-  window.scrollTo({ top: 0, behavior: "smooth" });
+  state.view = Math.max(0, Math.min(5, n));
+  history.replaceState(null, "", state.view ? `#step-${state.view}` : location.pathname);
+  document.querySelectorAll(".view").forEach((v) => v.classList.toggle("on", Number(v.dataset.view) === state.view));
+  renderHeader();
+  if (state.view === 2) updatePrompts();
+  if (state.view === 3) drawTiles();
+  else cancelAnimationFrame(anim);
+  if (state.view === 4) (makeTitles(), refreshChecks());
+  if (state.view === 5) refreshPublish();
+  window.scrollTo({ top: 0 });
 }
-document.querySelectorAll(".next").forEach((b) => (b.onclick = () => go(state.step + 1)));
-document.querySelectorAll(".back").forEach((b) => (b.onclick = () => go(state.step - 1)));
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-go]");
+  if (b) go(Number(b.dataset.go));
+});
 
-// segmented buttons
+// option groups (one selected)
 function seg(id) {
   return $(id).querySelector("button.on")?.dataset.v;
 }
-document.querySelectorAll(".seg").forEach((g) =>
+function setSeg(id, v) {
+  $(id).querySelectorAll("button").forEach((x) => x.classList.toggle("on", x.dataset.v === v));
+}
+document.querySelectorAll(".opts[id]").forEach((g) =>
   g.addEventListener("click", (e) => {
     const b = e.target.closest("button");
     if (!b || b.disabled) return;
@@ -151,15 +188,50 @@ document.querySelectorAll(".seg").forEach((g) =>
   }),
 );
 function onChange(id) {
-  if (id === "owner") ownerNote();
-  if (id === "ratio" || id === "kind") updatePrompts();
-  if (id === "style" || id === "position") drawPreview();
-  if (id === "when") refreshPublish();
-  renderStepper();
+  if (id === "owner" || id === "want") sourceTexts();
+  if (id === "ratio") (updatePrompts(), sourceTexts());
+  if (id === "style" || id === "position") drawTiles();
+  if (id === "when" || id === "privacy") refreshPublish();
+  renderHeader();
   refreshChecks();
 }
 
 // ---------- step 1: source ----------
+const OWNERS = {
+  myself: "Content mera hai. Poora workflow chalega.",
+  licensed: "License ya permission hai. Credit aur license line description me daal dena (Step 4).",
+  other: "Kisi aur ka gaana upload karne pe Content ID claim ya strike aa sakta hai. Isliye upload band rahega: sirf video banegi (download ke liye).",
+};
+const WANTS = {
+  audio: ["Song ya audio ka URL", "Sirf audio nikalega (poori length) aur poster + spectrum ke saath video banegi, bina lyrics.", [["Audio", "mp3, poori length"], ["Video", "Poster + spectrum"], ["Details", "Title, tags"]]],
+  video: ["Video ka URL", "Video ka audio alag nikal ke naye poster, spectrum aur lyrics ke saath jodega.", [["Video", "mp4"], ["Audio", "mp3"], ["Details", "Title, duration"]]],
+  lyrics: ["Song ka URL", "Audio sunke lyrics word-by-word sync honge (Whisper), karaoke style.", [["Audio", "mp3"], ["Lyrics timing", "Auto"], ["Details", "Title, duration"]]],
+  details: ["Video ka URL", "Video banegi aur title, description, tags ka draft milega. YouTube pe upload nahi hoga.", [["Video", "mp4 (download)"], ["Details", "Title, tags, description"]]],
+};
+function sourceTexts() {
+  const o = seg("owner");
+  const w = seg("want");
+  $("ownerHint").textContent = OWNERS[o];
+  $("ownerHint").className = `hint${o === "other" ? " warn" : ""}`;
+  if (o === "other" || w === "details") $("upload").checked = false;
+  const [label, hint, outs] = WANTS[w];
+  $("urlLabel").textContent = label;
+  $("urlHint").textContent = hint;
+  const s = state.source;
+  const rows = s
+    ? [["Format", `${s.short ? "Short" : "Video"} → ${ratio()}`, "teal"], ...outs.map(([k, v]) => [k, v, "teal"])]
+    : outs.map(([k, v]) => [k, v, "teal"]);
+  rows.push(["Poster + thumbnail", "Step 2", "amber"]);
+  $("outputs").innerHTML = rows.map(([k, v, c]) => `<div><span>${esc(k)}</span><span class="${c}">${esc(v)}</span></div>`).join("");
+  if (s) {
+    $("srcThumb").style.backgroundImage = `url("${s.thumb}")`;
+    $("srcText").innerHTML = `<div style="color:var(--text);font-weight:600">${esc(s.title || s.videoId)}</div><div>${esc(s.author)}</div>`;
+  } else {
+    $("srcThumb").style.backgroundImage = "";
+    $("srcText").textContent = "Title, channel aur format URL check hote hi yahan aayenge.";
+  }
+  renderHeader();
+}
 function parseUrl(u) {
   try {
     const url = new URL(u.trim());
@@ -174,44 +246,47 @@ function parseUrl(u) {
   }
 }
 async function checkUrl() {
-  const ref = parseUrl($("url").value);
-  const box = $("source");
-  box.classList.remove("hidden");
+  const typed = $("url").value;
+  const ref = parseUrl(typed);
+  const msg = $("urlMsg");
+  state.source = null;
   if (!ref) {
-    state.source = null;
-    box.innerHTML = `<span class="msg bad">Ye YouTube video/Shorts URL nahi lagta. (Channel URL ke liye purana form use karo.)</span>`;
-    return renderStepper();
+    msg.className = "msg bad";
+    msg.textContent = "Ye YouTube video ya Shorts URL nahi lagta. (Poore channel ke liye repo ka issue form use karo.)";
+    return sourceTexts();
   }
-  box.innerHTML = `<span class="note">Check kar raha hoon…</span>`;
+  msg.className = "msg";
+  msg.textContent = "Check kar raha hoon…";
   let meta = {};
+  const watch = `https://www.youtube.com/watch?v=${ref.videoId}`;
   try {
-    const watch = `https://www.youtube.com/watch?v=${ref.videoId}`;
     meta = await (await fetch(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(watch)}`)).json();
   } catch {
     try {
-      meta = await (await fetch(`https://noembed.com/embed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${ref.videoId}`)}`)).json();
+      meta = await (await fetch(`https://noembed.com/embed?url=${encodeURIComponent(watch)}`)).json();
     } catch {}
   }
+  if ($("url").value !== typed) return; // edited while checking
   state.source = { ...ref, title: meta.title || "", author: meta.author_name || "", thumb: `https://i.ytimg.com/vi/${ref.videoId}/hqdefault.jpg` };
-  if (ref.short) setSeg("ratio", "auto");
-  box.innerHTML = `<img src="${state.source.thumb}" alt=""><div><b>${esc(state.source.title || ref.videoId)}</b><div class="note">${esc(state.source.author)}</div><div class="tag">✓ ${ref.short ? "Short → 9:16" : "Video → 16:9"} · MP3 workflow nikalega (poori length)</div></div>`;
+  msg.className = "msg ok";
+  msg.textContent = "URL sahi hai. MP3 workflow nikalega (OVD).";
+  sourceTexts();
   updatePrompts();
   makeTitles();
-  renderStepper();
   refreshChecks();
 }
 $("check").onclick = checkUrl;
 $("url").addEventListener("keydown", (e) => e.key === "Enter" && checkUrl());
-function setSeg(id, v) {
-  $(id).querySelectorAll("button").forEach((x) => x.classList.toggle("on", x.dataset.v === v));
-}
-function ownerNote() {
-  const o = seg("owner");
-  $("ownerNote").className = `note${o === "other" ? " warn" : ""}`;
-  $("ownerNote").textContent = o === "other" ? "Kisi aur ka gaana upload karne pe Content ID claim / strike aa sakta hai. Pehle 'upload band' karke sirf video banao, ya licence lo." : o === "licensed" ? "Licence ki details description me daal dena." : "";
-  if (o === "other") $("upload").checked = false;
-}
-const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+// A checked source belongs to the exact URL that was checked.
+$("url").addEventListener("input", () => {
+  if (!state.source) return;
+  state.source = null;
+  $("urlMsg").className = "msg";
+  $("urlMsg").textContent = "URL badla: dobara Check URL dabao.";
+  sourceTexts();
+  refreshChecks();
+});
+$("rights").onchange = () => (renderHeader(), refreshChecks());
 
 async function loadChannels() {
   let list = ["DIGITAL_IMMORTALS"];
@@ -250,95 +325,117 @@ function subject() {
 function ratio() {
   const r = seg("ratio");
   if (r !== "auto") return r;
-  return state.source?.short ? "9:16" : "16:9";
+  return state.source && !state.source.short ? "16:9" : "9:16";
 }
+const dims = (r) => (r === "9:16" ? { pw: 1080, ph: 1920, tw: 1080, th: 1920 } : { pw: 1920, ph: 1080, tw: 1280, th: 720 });
 function updatePrompts() {
   const r = ratio();
   const d = subject();
   if (!$("headline").dataset.edited) $("headline").value = d.hi;
   const head = $("headline").value.trim() || d.hi;
   const portrait = r === "9:16";
-  const [pw, ph] = portrait ? [1080, 1920] : [1920, 1080];
-  const [tw, th] = portrait ? [1080, 1920] : [1280, 720];
-  $("posterSize").textContent = `${r} · ${pw}×${ph}`;
-  $("thumbSize").textContent = `${r} · ${tw}×${th}`;
+  const { pw, ph, tw, th } = dims(r);
+  $("posterSpec").textContent = `${r}, ${pw} x ${ph}, bina text`;
+  $("thumbSpec").textContent = `${r}, ${tw} x ${th}, text overlay ke saath`;
   const song = state.source?.title ? ` The song: "${state.source.title}".` : "";
   if (!$("posterPrompt").dataset.edited)
     $("posterPrompt").value = [
-      `Devotional ${portrait ? "vertical" : "widescreen"} poster artwork of ${d.look}.${song}`,
+      `${portrait ? "Vertical" : "Widescreen"} devotional poster, ${r}, ${pw}x${ph}. Subject: ${d.look}.${song}`,
       "Divine glowing aura, rich saturated colours, highly detailed painterly realism, cinematic lighting, sacred and peaceful mood.",
       portrait
-        ? "Composition: the deity large and centred in the upper 55% of the frame; the lower 40% calm, darker and simple (soft clouds, glow or temple bokeh) because lyrics and a music visualizer go there."
-        : "Composition: the deity large in the upper and centre area; the bottom third calm, darker and simple (soft clouds, glow or bokeh) because lyrics and a music visualizer go there.",
-      `Aspect ratio ${r} (${pw}x${ph}).`,
-      "Absolutely no text, letters, numbers, logos, watermark, signature, border or frame.",
+        ? "Main subject in the top 60% of the frame. Bottom 35% calm, low detail, soft darker area (kept free for audio spectrum and captions)."
+        : "Main subject in the upper and centre area. Bottom third calm, low detail, soft darker area (kept free for audio spectrum and captions).",
+      "No text, no letters, no logos, no watermark, no border.",
     ].join("\n");
   if (!$("thumbPrompt").dataset.edited)
     $("thumbPrompt").value = [
-      `YouTube ${portrait ? "Shorts cover" : "thumbnail"}, aspect ratio ${r} (${tw}x${th}), of ${d.look}.`,
-      "Close-up, very high contrast, vivid saturated colours, dramatic rim light and golden glow, clean slightly dark background so text pops.",
-      `Add the text "${head}" in big, thick, bold ${/[\u0900-\u097F]/.test(head) ? "Hindi (Devanagari)" : ""} letters, bright yellow/white with a heavy dark outline and glow, placed ${portrait ? "in the middle-lower part (keep the bottom 15% empty)" : "on the left side (keep the bottom-right corner empty for the duration badge)"}.`,
-      "Only that text. No other words, no logo, no watermark.",
+      `YouTube ${portrait ? "Shorts cover" : "thumbnail"}, ${r}, ${tw}x${th}. Subject: ${d.look}.`,
+      `Cinematic lighting, very high contrast, vivid colours, golden rim light, ${portrait ? "subject in the upper half, calm dark space in the middle-lower part for text" : "strong focal subject on the right third, calm dark space on the left for text"}.`,
+      `Overlay text: "${head}" in huge bold ${/[\u0900-\u097F]/.test(head) ? "Hindi (Devanagari) " : ""}font, white/yellow with thick black outline, readable at phone size${portrait ? ", keep the bottom 15% empty" : ", keep the bottom-right corner empty"}.`,
+      "Only that text. No logos, no watermark.",
     ].join("\n");
-  renderStepper();
+  fitPrompts();
+}
+function fitPrompts() {
+  for (const id of ["posterPrompt", "thumbPrompt"]) {
+    const el = $(id);
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight + 2}px`;
+  }
 }
 ["posterPrompt", "thumbPrompt", "headline"].forEach((id) =>
   $(id).addEventListener("input", () => {
     $(id).dataset.edited = "1";
     if (id === "headline") updatePrompts();
+    else fitPrompts();
   }),
 );
-document.querySelectorAll(".copy").forEach((b) =>
-  (b.onclick = async () => {
-    await navigator.clipboard.writeText($(b.dataset.copy).value);
-    b.textContent = "Copied ✓";
-    b.classList.add("done");
-    setTimeout(() => ((b.textContent = "Copy prompt"), b.classList.remove("done")), 1500);
-  }),
+document.querySelectorAll(".copy").forEach(
+  (b) =>
+    (b.onclick = async () => {
+      await navigator.clipboard.writeText($(b.dataset.copy).value);
+      b.textContent = "Copied";
+      b.classList.add("done");
+      setTimeout(() => ((b.textContent = "Copy prompt"), b.classList.remove("done")), 1500);
+    }),
 );
 
 const EXT = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
-document.querySelectorAll(".drop").forEach((drop) => {
-  const kind = drop.dataset.kind;
+const loadImg = (src) => new Promise((ok, bad) => Object.assign(new Image(), { crossOrigin: "anonymous", onload() { ok(this); }, onerror: bad, src }));
+document.querySelectorAll(".imgcard").forEach((card) => {
+  const kind = card.dataset.kind;
+  const drop = card.querySelector(".drop");
   const input = drop.querySelector("input");
-  const img = drop.querySelector("img");
-  const rm = drop.querySelector(".remove");
-  const status = $(kind === "poster" ? "posterStatus" : "thumbStatus");
+  const empty = drop.querySelector(".drop-empty");
+  const full = drop.querySelector(".drop-full");
+  const img = full.querySelector("img");
+  const status = full.querySelector(".status");
   const set = async (file) => {
     if (state.images[kind]?.url) URL.revokeObjectURL(state.images[kind].url);
+    input.value = "";
     if (!file) {
       state.images[kind] = null;
-      img.classList.add("hidden");
-      rm.classList.add("hidden");
-      drop.querySelector(".dropText").classList.remove("hidden");
-      status.textContent = "Upload nahi hua: workflow banayega";
-      status.className = "status";
-      input.value = "";
+      empty.classList.remove("hidden");
+      full.classList.add("hidden");
     } else {
       if (!EXT[file.type]) return alert("Sirf JPG, PNG ya WebP");
-      if (file.size > 15 * 1024 * 1024) return alert("Image 15 MB se chhoti honi chahiye");
+      if (file.size > MAX_IMAGE) return alert("Image 10 MB se chhoti honi chahiye");
       const url = URL.createObjectURL(file);
       const el = await loadImg(url);
-      state.images[kind] = { file, url, ext: EXT[file.type], el, w: el.naturalWidth, h: el.naturalHeight };
+      state.images[kind] = { file, url, ext: EXT[file.type], el };
       img.src = url;
-      img.classList.remove("hidden");
-      rm.classList.remove("hidden");
-      drop.querySelector(".dropText").classList.add("hidden");
-      const r = ratio().split(":").map(Number);
-      const off = Math.abs(Math.log(el.naturalWidth / el.naturalHeight / (r[0] / r[1])));
-      status.textContent = `✓ Ye image lagegi (${el.naturalWidth}×${el.naturalHeight})${off > 0.12 ? ` · ratio ${ratio()} nahi hai, isliye poori image blur background ke upar dikhegi` : ""}`;
-      status.className = "status ok";
+      empty.classList.add("hidden");
+      full.classList.remove("hidden");
+      const [a, b] = ratio().split(":").map(Number);
+      const off = Math.abs(Math.log(el.naturalWidth / el.naturalHeight / (a / b)));
+      status.className = "small status ok";
+      status.textContent = `Ye image lagegi (${el.naturalWidth} x ${el.naturalHeight}).${off > 0.12 ? ` Ratio ${ratio()} nahi hai, isliye poori image blur background ke upar dikhegi.` : ""}`;
     }
-    renderStepper();
+    renderHeader();
     refreshChecks();
   };
+  card.querySelectorAll(".pick").forEach((b) => (b.onclick = (e) => (e.preventDefault(), input.click())));
   input.onchange = () => set(input.files[0]);
-  rm.onclick = (e) => (e.preventDefault(), set(null));
-  drop.addEventListener("dragover", () => drop.classList.add("over"));
+  full.querySelector(".remove").onclick = (e) => (e.preventDefault(), set(null));
+  drop.addEventListener("dragover", (e) => (e.preventDefault(), drop.classList.add("over")));
   drop.addEventListener("dragleave", () => drop.classList.remove("over"));
-  drop.addEventListener("drop", () => drop.classList.remove("over"));
+  drop.addEventListener("drop", (e) => {
+    e.preventDefault();
+    drop.classList.remove("over");
+    if (e.dataTransfer.files[0]) set(e.dataTransfer.files[0]);
+  });
+  card.querySelector(".mode").addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    state.mode[kind] = b.dataset.v;
+    card.querySelectorAll(".mode button").forEach((x) => x.classList.toggle("on", x === b));
+    card.querySelector(".mine").classList.toggle("hidden", b.dataset.v !== "mine");
+    card.querySelector(".autobox").classList.toggle("hidden", b.dataset.v === "mine");
+    if (b.dataset.v === "auto") set(null);
+    else fitPrompts();
+    renderHeader();
+  });
 });
-const loadImg = (src) => new Promise((ok, bad) => Object.assign(new Image(), { crossOrigin: "anonymous", onload() { ok(this); }, onerror: bad, src }));
 
 // ---------- step 3: overlay preview (same rules as src/studio.ts + AudioSpectrumVideo) ----------
 const BAND = { bottom: { "9:16": [0.52, 0.82], "16:9": [0.6, 0.96] }, middle: { "9:16": [0.37, 0.66], "16:9": [0.3, 0.72] } };
@@ -362,281 +459,395 @@ function measure(el, r, pos) {
     }
   return { luminance: sum / cnt, detail: grad / cnt, scrim: scrimFor(sum / cnt, grad / cnt) };
 }
+/** Sample backgrounds like the design's tiles: dark, bright and busy/realistic. */
+function sample(kind, W, H) {
+  const c = Object.assign(document.createElement("canvas"), { width: W, height: H });
+  const x = c.getContext("2d");
+  if (kind === "busy") {
+    const cols = ["#C65D3B", "#2E6F8E", "#E8C547", "#4B8B4F"];
+    x.save();
+    x.translate(W / 2, H / 2);
+    x.rotate(-Math.PI / 4);
+    for (let i = -40; i < 40; i++) {
+      x.fillStyle = cols[(i + 400) % 4];
+      x.fillRect(i * 18, -H * 2, 18, H * 4);
+    }
+    x.restore();
+  } else {
+    const g = x.createLinearGradient(0, 0, W * 0.35, H);
+    (kind === "dark" ? ["#1B2447", "#3A1F4D", "#101018"] : ["#FFF4C9", "#FFD98A", "#F5F1E6"]).forEach((col, i) => g.addColorStop(i / 2, col));
+    x.fillStyle = g;
+    x.fillRect(0, 0, W, H);
+  }
+  return c;
+}
 let anim;
-function drawPreview() {
+function drawTiles() {
   cancelAnimationFrame(anim);
-  const cv = $("preview");
   const r = ratio();
   const portrait = r === "9:16";
-  cv.width = portrait ? 360 : 640;
-  cv.height = portrait ? 640 : 360;
-  cv.style.maxWidth = portrait ? "360px" : "100%";
-  const W = cv.width, H = cv.height;
-  const x = cv.getContext("2d");
-  const style = seg("style"), pos = seg("position");
-  const img = state.images.poster?.el;
-  let contrast = null;
-  if (img) contrast = measure(img, r, pos);
-  $("contrast").textContent = contrast ? `Brightness ${Math.round(contrast.luminance * 100)}% · detail ${Math.round(contrast.detail * 100)}% → scrim ${Math.round(contrast.scrim * 100)}%` : "Poster upload nahi hua: workflow wali image pe bhi isi tarah scrim lagega.";
-  const scrim = contrast?.scrim ?? 0.5;
-  const [bt, bb] = BAND[pos][r];
-  const n = portrait ? 48 : 64;
-  const levels = new Array(n).fill(0.2);
+  const [W, H] = portrait ? [210, 373] : [340, 191];
+  const pos = seg("position");
+  const own = state.images.poster?.el;
+  const list = [
+    ...(own ? [{ name: "Tumhari poster", el: own, own: true }] : []),
+    { name: "Dark image", el: sample("dark", W, H) },
+    { name: "Bright image", el: sample("bright", W, H) },
+    { name: "Busy / realistic", el: sample("busy", W, H) },
+  ].map((t) => ({ ...t, c: measure(t.el, r, pos) }));
+  const scrimOf = (t) => (state.autoContrast ? t.c.scrim : 0.15);
+  const pct = (v) => `${Math.round(v * 100)}%`;
+  const offNote = { "Dark image": "Scrim off", "Bright image": "Scrim off: spectrum kho jata hai", "Busy / realistic": "Scrim off: caption bheed me", "Tumhari poster": "Scrim off" };
+  $("tiles").innerHTML = list
+    .map((t, i) => `<div class="tile${t.own ? " own" : ""}"><canvas data-i="${i}" width="${W * 2}" height="${H * 2}" style="width:${W}px;height:${H}px"></canvas><div class="name">${t.name}</div><div class="note">${state.autoContrast ? `Scrim ${pct(t.c.scrim)}${t.own ? ` · brightness ${pct(t.c.luminance)}, detail ${pct(t.c.detail)}` : ""}` : offNote[t.name]}</div></div>`)
+    .join("");
+  const demo = list.filter((t) => !t.own);
+  $("autoContrast").textContent = state.autoContrast ? "On: image ke hisaab se scrim" : "Off: koi scrim nahi";
+  $("autoContrast").classList.toggle("on", state.autoContrast);
+  $("autoContrast").setAttribute("aria-pressed", String(state.autoContrast));
+  $("contrastNote").textContent = `Image ki brightness aur detail naap ke scrim ki strength set hoti hai: ${demo.map((t) => `${t.name.split(" ")[0].toLowerCase()} ${pct(t.c.scrim)}`).join(", ")}.${own ? "" : " Poster upload nahi hui to workflow wali image pe bhi yahi rule lagega."}`;
+  const canvases = [...$("tiles").querySelectorAll("canvas")];
+  const levels = new Array(portrait ? 48 : 64).fill(0.2);
   const t0 = performance.now();
   const frame = (now) => {
     const t = (now - t0) / 1000;
-    x.fillStyle = "#05060a";
-    x.fillRect(0, 0, W, H);
-    if (img) {
-      const ir = img.naturalWidth / img.naturalHeight, fr = W / H;
-      if (Math.abs(Math.log(ir / fr)) < 0.12) {
-        const [sw, sh] = ir > fr ? [img.naturalHeight * fr, img.naturalHeight] : [img.naturalWidth, img.naturalWidth / fr];
-        x.drawImage(img, (img.naturalWidth - sw) / 2, (img.naturalHeight - sh) / 2, sw, sh, 0, 0, W, H);
-      } else {
-        x.filter = "blur(14px) brightness(0.5)";
-        x.drawImage(img, 0, 0, W, H);
-        x.filter = "none";
-        const s = Math.min(W / img.naturalWidth, H / img.naturalHeight);
-        x.drawImage(img, (W - img.naturalWidth * s) / 2, (H - img.naturalHeight * s) / 2, img.naturalWidth * s, img.naturalHeight * s);
-      }
-    } else {
-      const gr = x.createLinearGradient(0, 0, W, H);
-      gr.addColorStop(0, "#3a1d0a");
-      gr.addColorStop(1, "#120a1c");
-      x.fillStyle = gr;
-      x.fillRect(0, 0, W, H);
-      x.fillStyle = "rgba(255,200,120,0.25)";
-      x.beginPath();
-      x.arc(W / 2, H * 0.28, W * 0.3, 0, Math.PI * 2);
-      x.fill();
-    }
-    // scrim
-    const sg = x.createLinearGradient(0, 0, 0, H);
-    const a = (k) => `rgba(0,0,0,${scrim * k})`;
-    const cl = (v) => Math.min(1, Math.max(0, v));
-    if (pos === "middle") {
-      sg.addColorStop(cl(bt - 0.12), "rgba(0,0,0,0)"); sg.addColorStop(cl(bt + 0.04), a(1)); sg.addColorStop(cl(bb - 0.04), a(1)); sg.addColorStop(cl(bb + 0.12), "rgba(0,0,0,0)");
-    } else {
-      sg.addColorStop(cl(bt - 0.14), "rgba(0,0,0,0)"); sg.addColorStop(cl(bt + 0.02), a(0.85)); sg.addColorStop(cl(bb), a(1)); sg.addColorStop(1, a(1));
-    }
-    x.fillStyle = sg;
-    x.fillRect(0, 0, W, H);
-    // spectrum (same boxes as Spectrum.tsx)
-    const left = portrait ? W * 0.08 : W * 0.12;
-    const bw = portrait ? W * 0.76 : W * 0.76;
-    const base = H * (pos === "middle" ? 0.5 : portrait ? 0.66 : 0.8);
-    const maxBar = H * (portrait ? 0.085 : 0.13);
-    for (let i = 0; i < n; i++) levels[i] += ((0.5 + 0.5 * Math.sin(t * (3 + (i % 7)) + i)) * (1 - i / n) * 0.9 + Math.random() * 0.15 - levels[i]) * 0.25;
-    const half = levels.slice().reverse().concat(levels);
-    const slot = bw / half.length, w = Math.max(2, slot * 0.62);
-    const grad = x.createLinearGradient(left, 0, left + bw, 0);
-    grad.addColorStop(0, "#ff4fd8"); grad.addColorStop(0.5, "#7cf7ff"); grad.addColorStop(1, "#ff4fd8");
-    x.save();
-    x.shadowColor = "rgba(0,0,0,0.85)";
-    x.shadowBlur = 4;
-    x.fillStyle = grad;
-    half.forEach((v, i) => {
-      const h = Math.max(w, Math.pow(v, 1.4) * maxBar * 1.5);
-      const bx = left + i * slot + (slot - w) / 2;
-      if (style === "dots") for (let k = 0; k < Math.max(1, Math.round(h / (w * 1.45))); k++) { x.beginPath(); x.arc(bx + w / 2, base - w / 2 - k * w * 1.45, w / 2, 0, Math.PI * 2); x.fill(); }
-      else {
-        x.fillRect(bx, base - h, w, h);
-        if (style === "mirror") { x.globalAlpha = 0.3; x.fillRect(bx, base + w * 0.6, w, h * 0.4); x.globalAlpha = 1; }
-      }
-    });
-    x.restore();
-    // captions
-    const fs = portrait ? 22 : 18;
-    const cy = H * (pos === "middle" ? (portrait ? 0.555 : 0.59) : portrait ? 0.69 : 0.845) + fs;
-    const words = ["जय", "जय", "शनि", "देव"];
-    x.font = `800 ${fs}px "Noto Sans Devanagari", system-ui, sans-serif`;
-    x.textAlign = "center";
-    const text = words.join("  ");
-    if (scrim >= 0.7) { const tw = x.measureText(text).width; x.fillStyle = "rgba(0,0,0,0.42)"; x.beginPath(); x.roundRect(W / 2 - tw / 2 - 12, cy - fs * 1.1, tw + 24, fs * 1.6, fs * 0.4); x.fill(); }
-    x.lineWidth = Math.max(2, fs / 7);
-    x.strokeStyle = "rgba(0,0,0,0.9)";
-    x.strokeText(text, W / 2, cy);
-    const active = Math.floor(t * 1.5) % words.length;
-    let cx = W / 2 - x.measureText(text).width / 2;
-    x.textAlign = "left";
-    words.forEach((wd, i) => { x.fillStyle = i === active ? "#7cf7ff" : "#fff"; x.fillText(wd, cx, cy); cx += x.measureText(wd + "  ").width; });
+    for (let i = 0; i < levels.length; i++) levels[i] += ((0.5 + 0.5 * Math.sin(t * (3 + (i % 7)) + i)) * (1 - i / levels.length) * 0.9 + Math.random() * 0.15 - levels[i]) * 0.25;
+    canvases.forEach((cv, i) => drawFrame(cv, list[i].el, scrimOf(list[i]), r, pos, seg("style"), levels, t));
     anim = requestAnimationFrame(frame);
   };
   anim = requestAnimationFrame(frame);
 }
+$("autoContrast").onclick = () => ((state.autoContrast = !state.autoContrast), drawTiles());
+function drawFrame(cv, img, scrim, r, pos, style, levels, t) {
+  const x = cv.getContext("2d");
+  const W = cv.width, H = cv.height;
+  const portrait = r === "9:16";
+  x.fillStyle = "#05060a";
+  x.fillRect(0, 0, W, H);
+  const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+  const ir = iw / ih, fr = W / H;
+  if (Math.abs(Math.log(ir / fr)) < 0.12) {
+    const [sw, sh] = ir > fr ? [ih * fr, ih] : [iw, iw / fr];
+    x.drawImage(img, (iw - sw) / 2, (ih - sh) / 2, sw, sh, 0, 0, W, H);
+  } else {
+    x.filter = "blur(14px) brightness(0.5)";
+    x.drawImage(img, 0, 0, W, H);
+    x.filter = "none";
+    const s = Math.min(W / iw, H / ih);
+    x.drawImage(img, (W - iw * s) / 2, (H - ih * s) / 2, iw * s, ih * s);
+  }
+  const [bt, bb] = BAND[pos][r];
+  const sg = x.createLinearGradient(0, 0, 0, H);
+  const a = (k) => `rgba(0,0,0,${scrim * k})`;
+  const cl = (v) => Math.min(1, Math.max(0, v));
+  if (pos === "middle") {
+    sg.addColorStop(cl(bt - 0.12), "rgba(0,0,0,0)"); sg.addColorStop(cl(bt + 0.04), a(1)); sg.addColorStop(cl(bb - 0.04), a(1)); sg.addColorStop(cl(bb + 0.12), "rgba(0,0,0,0)");
+  } else {
+    sg.addColorStop(cl(bt - 0.14), "rgba(0,0,0,0)"); sg.addColorStop(cl(bt + 0.02), a(0.85)); sg.addColorStop(cl(bb), a(1)); sg.addColorStop(1, a(1));
+  }
+  x.fillStyle = sg;
+  x.fillRect(0, 0, W, H);
+  // spectrum (same boxes as Spectrum.tsx)
+  const left = portrait ? W * 0.08 : W * 0.12;
+  const bw = W * 0.76;
+  const base = H * (pos === "middle" ? 0.5 : portrait ? 0.66 : 0.8);
+  const maxBar = H * (portrait ? 0.085 : 0.13);
+  const half = levels.slice().reverse().concat(levels);
+  const slot = bw / half.length, w = Math.max(2, slot * 0.62);
+  const grad = x.createLinearGradient(left, 0, left + bw, 0);
+  grad.addColorStop(0, "#ff4fd8"); grad.addColorStop(0.5, "#7cf7ff"); grad.addColorStop(1, "#ff4fd8");
+  x.save();
+  x.shadowColor = "rgba(0,0,0,0.85)";
+  x.shadowBlur = 4;
+  x.fillStyle = grad;
+  half.forEach((v, i) => {
+    const h = Math.max(w, Math.pow(v, 1.4) * maxBar * 1.5);
+    const bx = left + i * slot + (slot - w) / 2;
+    if (style === "dots") for (let k = 0; k < Math.max(1, Math.round(h / (w * 1.45))); k++) { x.beginPath(); x.arc(bx + w / 2, base - w / 2 - k * w * 1.45, w / 2, 0, Math.PI * 2); x.fill(); }
+    else {
+      x.fillRect(bx, base - h, w, h);
+      if (style === "mirror") { x.globalAlpha = 0.3; x.fillRect(bx, base + w * 0.6, w, h * 0.4); x.globalAlpha = 1; }
+    }
+  });
+  x.restore();
+  // captions
+  const fs = portrait ? W * 0.062 : H * 0.05;
+  const cy = H * (pos === "middle" ? (portrait ? 0.555 : 0.59) : portrait ? 0.69 : 0.845) + fs;
+  const words = subject().hi.split(/\s+/).concat(["बोलो"]);
+  x.font = `800 ${fs}px "Noto Sans Devanagari", system-ui, sans-serif`;
+  x.textAlign = "center";
+  const text = words.join("  ");
+  if (scrim >= 0.7) { const tw = x.measureText(text).width; x.fillStyle = "rgba(0,0,0,0.42)"; x.beginPath(); x.roundRect(W / 2 - tw / 2 - fs * 0.6, cy - fs * 1.1, tw + fs * 1.2, fs * 1.6, fs * 0.4); x.fill(); }
+  x.lineWidth = Math.max(2, fs / 7);
+  x.strokeStyle = "rgba(0,0,0,0.9)";
+  x.strokeText(text, W / 2, cy);
+  const active = Math.floor(t * 1.5) % words.length;
+  let cx = W / 2 - x.measureText(text).width / 2;
+  x.textAlign = "left";
+  words.forEach((wd, i) => { x.fillStyle = i === active ? "#7cf7ff" : "#fff"; x.fillText(wd, cx, cy); cx += x.measureText(wd + "  ").width; });
+}
 
 // ---------- step 4: YouTube details ----------
+let titleOpts = [];
 function makeTitles() {
-  const raw = (state.source?.title || "").replace(/#\w+/g, "").replace(/\s*[|｜-]\s*[^|｜-]*$/, (m) => (m.length < 30 ? "" : m)).trim();
+  const raw = (state.source?.title || "").replace(/#[^\s#]+/g, "").replace(/\s*[|｜-]\s*[^|｜-]*$/, (m) => (m.length < 30 ? "" : m)).trim();
   const d = subject();
   const short = ratio() === "9:16" ? " #Shorts" : "";
-  const opts = raw ? [`${raw} | Lyrics${short}`, `${raw} 🙏 ${d.hi}${short}`, `${d.en} Bhajan with Lyrics | ${raw}`.slice(0, 100 - short.length) + short] : [];
-  $("titles").innerHTML = [`<button data-i="-1" class="${state.titleIdx === -1 ? "on" : ""}">Auto: AI title banayega (source se)</button>`, ...opts.map((o, i) => `<button data-i="${i}">${esc(o.slice(0, 100))}</button>`)].join("");
-  $("titles").querySelectorAll("button").forEach((b) =>
-    (b.onclick = () => {
-      state.titleIdx = Number(b.dataset.i);
-      $("titles").querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b));
-      $("title").value = state.titleIdx < 0 ? "" : opts[state.titleIdx].slice(0, 100);
-      refreshChecks();
-      renderStepper();
-    }),
+  titleOpts = raw ? [`${raw} | Lyrics${short}`, `${raw} 🙏 ${d.hi}${short}`, `${d.en} Bhajan with Lyrics | ${raw}`.slice(0, 100 - short.length) + short].map((o) => o.slice(0, 100)) : [];
+  const all = [["Auto: AI title banayega (source se)", -1], ...titleOpts.map((o, i) => [o, i])];
+  $("titles").innerHTML = all
+    .map(([t, i]) => `<label class="${state.titleIdx === i ? "on" : ""}"><input type="radio" name="title" value="${i}" ${state.titleIdx === i ? "checked" : ""}><span class="t">${esc(t)}</span><span class="len">${i < 0 ? "" : `${t.length} / 100`}</span></label>`)
+    .join("");
+  $("titles").querySelectorAll("input").forEach(
+    (inp) =>
+      (inp.onchange = () => {
+        state.titleIdx = Number(inp.value);
+        $("title").value = state.titleIdx < 0 ? "" : titleOpts[state.titleIdx];
+        makeTitles();
+        refreshChecks();
+      }),
   );
 }
-["title", "description", "tags"].forEach((id) => $(id).addEventListener("input", () => (refreshChecks(), renderStepper())));
-const tagList = () => $("tags").value.split(",").map((t) => t.trim()).filter(Boolean);
+$("title").addEventListener("input", () => {
+  const v = $("title").value.trim();
+  state.titleIdx = !v ? -1 : titleOpts.indexOf(v) >= 0 ? titleOpts.indexOf(v) : -2;
+  makeTitles();
+  refreshChecks();
+});
+$("description").addEventListener("input", refreshChecks);
+function addTags(text) {
+  for (const t of text.split(",").map((s) => s.trim().replace(/^#/, "")).filter(Boolean)) if (!state.tags.some((x) => x.toLowerCase() === t.toLowerCase())) state.tags.push(t);
+  renderTags();
+}
+function renderTags() {
+  $("tagChips").innerHTML = state.tags.map((t, i) => `<span class="${t.length > 60 ? "bad" : ""}">${esc(t)}<button data-i="${i}" aria-label="remove">×</button></span>`).join("");
+  $("tagChips").querySelectorAll("button").forEach((b) => (b.onclick = () => (state.tags.splice(Number(b.dataset.i), 1), renderTags())));
+  refreshChecks();
+}
+$("tagInput").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" || e.key === ",") {
+    e.preventDefault();
+    addTags($("tagInput").value);
+    $("tagInput").value = "";
+  } else if (e.key === "Backspace" && !$("tagInput").value && state.tags.length) (state.tags.pop(), renderTags());
+});
+$("tagInput").addEventListener("blur", () => {
+  if ($("tagInput").value.trim()) (addTags($("tagInput").value), ($("tagInput").value = ""));
+});
+const aiOn = () => (state.aiDisclosure ?? !!(state.images.poster || state.images.thumbnail));
+$("aiDisclosure").onclick = () => ((state.aiDisclosure = !aiOn()), refreshChecks());
+
+// YouTube limits (same as src/studio.ts + metadataGenerator): title 100 chars, description 5000 bytes, tags <= 60 chars each, 500 total.
 function checks() {
   const title = $("title").value.trim();
-  const tagsLen = tagList().join(",").length;
+  const desc = $("description").value.trim();
+  const tagsLen = state.tags.reduce((n, t) => n + t.length + (/\s/.test(t) ? 2 : 0), 0) + Math.max(0, state.tags.length - 1);
+  const longTag = state.tags.find((t) => t.length > 60);
+  const own = seg("owner");
   return [
-    [!!state.login, state.login ? `Login: @${state.login}` : "Login karo (upar)"],
-    [!!state.source, state.source ? "URL sahi hai" : "Step 1 me URL check karo"],
-    [$("rights").checked, $("rights").checked ? "Rights confirm kiye" : "Step 1 me rights wala box tick karo"],
-    [title.length <= 100, title ? `Title ${title.length}/100` : "Title: AI banayega"],
-    [$("description").value.length <= 5000, `Description: ${$("description").value.length ? `${$("description").value.length}/5000` : "AI banayega"}`],
-    [tagsLen <= 500, tagList().length ? `Tags ${tagsLen}/500 characters` : "Tags: AI banayega"],
-    ["warn-thumb", state.images.thumbnail ? "Thumbnail: tumhari image" : "Thumbnail: workflow banayega"],
-    ["warn-poster", state.images.poster ? "Poster: tumhari image" : "Poster: workflow banayega (Commons painting)"],
+    [state.login ? "ok" : "bad", state.login ? `Login: @${state.login}` : "Login karo (Overview page pe token)"],
+    [state.source ? "ok" : "bad", state.source ? "URL check ho gaya" : "Step 1 me URL check karo"],
+    [$("rights").checked ? "ok" : "bad", $("rights").checked ? "Rights confirm kiye" : "Step 1 me rights wala box tick karo"],
+    [title.length > 100 || /[<>]/.test(title) ? "bad" : "ok", title ? (/[<>]/.test(title) ? "Title me < ya > nahi chalega" : `Title ${title.length}/100${title.length > 60 ? " (60 ke andar best)" : ""}`) : "Title: AI banayega"],
+    [bytes(desc) > 5000 ? "bad" : "ok", desc ? `Description ${bytes(desc)}/5000 bytes` : "Description: AI banayega (credit line ke saath)"],
+    [longTag || tagsLen > 500 ? "bad" : "ok", longTag ? `Tag 60 characters se lamba: "${longTag.slice(0, 20)}…"` : state.tags.length ? `Tags ${tagsLen}/500 characters` : "Tags: AI banayega"],
+    [state.images.thumbnail ? "ok" : "warn", state.images.thumbnail ? "Thumbnail: tumhari image" : "Thumbnail: workflow banayega"],
+    [state.images.poster ? "ok" : "warn", state.images.poster ? "Poster: tumhari image" : "Poster: workflow banayega (Commons painting)"],
+    ...(own !== "myself" ? [["warn", own === "other" ? "Kisi aur ka content: sirf video banegi, upload band" : "Source ka credit aur license description me rakho"]] : []),
   ];
 }
 function refreshChecks() {
-  $("titleCount").textContent = `${$("title").value.length}/100`;
-  $("checks").innerHTML = checks().map(([ok, t]) => `<li class="${ok === true ? "" : typeof ok === "string" ? "" : "bad"}">${esc(t)}</li>`).join("");
-  $("go").disabled = !checks().every(([ok]) => ok !== false);
+  const list = checks();
+  $("checks").innerHTML = list.map(([k, t]) => `<div class="check"><span class="mark ${k}">${k === "ok" ? "OK" : k === "warn" ? "!" : "✕"}</span><span>${esc(t)}</span></div>`).join("");
+  $("descCount").textContent = `${bytes($("description").value.trim())} / 5000 bytes (Hindi ka ek akshar 3 bytes)`;
+  $("tagCount").textContent = state.tags.length ? `${state.tags.length} tags` : "";
+  $("aiDisclosure").textContent = aiOn() ? "Yes" : "No";
+  $("aiDisclosure").classList.toggle("on", aiOn());
+  $("go").disabled = state.busy || list.some(([k]) => k === "bad");
 }
 
 // ---------- step 5: publish ----------
+function istDate(offsetDays = 0) {
+  return new Date(Date.now() + 5.5 * 3600_000 + offsetDays * 86400_000).toISOString().slice(0, 10);
+}
+$("atDate").value = istDate(1);
 function refreshPublish() {
   const w = seg("when");
-  $("at").classList.toggle("hidden", w !== "schedule");
+  const upload = $("upload").checked;
+  $("whenBox").classList.toggle("hidden", w !== "schedule");
+  $("slotsBox").classList.toggle("hidden", w !== "auto");
   $("privacy").querySelectorAll("button").forEach((b) => (b.disabled = w !== "now"));
-  $("whenNote").textContent = w === "now" ? "Render hote hi YouTube pe (~15–20 min)." : w === "auto" ? "Agla khali slot: 18:00 IST, ya channel ke last scheduled video ke 24 ghante baad." : "IST time. Us time tak video Private rahega, phir apne aap Public.";
-  $("pvThumb").src = state.images.thumbnail?.url || state.source?.thumb || "";
-  $("pvPoster").src = state.images.poster?.url || "";
-  $("pvPoster").alt = state.images.poster ? "" : "workflow banayega";
+  if (w !== "now") setSeg("privacy", "public");
+  $("privacyNote").textContent = w === "now" ? "" : "Schedule wali video publish time tak Private rehti hai, phir apne aap Public.";
+  const priv = seg("privacy");
+  $("warn").textContent = `Dhyan do: request (title, description, tags aur images) is repo ki public spectrum-uploads branch pe save hoti hai.${priv !== "public" ? " Unlisted/Private video ka link wahan nahi likha jaata, par details dikh sakti hain." : ""}`;
+  $("go").textContent = !upload ? "Sirf video banao (render)" : w === "now" ? "Render and publish now" : w === "schedule" ? "Render and schedule" : "Add to auto queue";
+  const pv = state.images.thumbnail?.url || state.source?.thumb;
+  if (pv) $("pvThumb").src = pv;
+  else $("pvThumb").removeAttribute("src");
+  $("pvText").textContent = state.images.thumbnail ? "Tumhari thumbnail + video + details ek saath attach honge." : "Thumbnail workflow banayega; video + details ek saath attach honge.";
+  if (!$("timeline").dataset.live) timeline({});
   refreshChecks();
 }
-$("rights").onchange = () => (refreshChecks(), renderStepper());
+$("upload").onchange = refreshPublish;
 
 const STAGES = [
-  ["save", "Images + request save"],
-  ["run", "Workflow run"],
-  ["render", "MP3 → captions → video render"],
-  ["upload", "YouTube upload + thumbnail"],
-  ["live", "YouTube link"],
+  ["render", "Video render", () => `${dims(ratio()).pw} x ${dims(ratio()).ph}, poster + spectrum + caption`],
+  ["upload", "YouTube upload", () => "Resumable upload, retry on fail"],
+  ["thumb", "Thumbnail set", () => "Tumhari image ya auto"],
+  ["schedule", "Schedule", () => "Time lock hota hai"],
+  ["live", "Live", () => "Link yahan aayega"],
 ];
 function timeline(st) {
-  $("timeline").classList.remove("hidden");
-  $("timeline").innerHTML = STAGES.map(([k, label]) => {
-    const [cls, txt] = st[k] || ["", "baaki"];
-    return `<li class="${cls}"><span>${label}</span><span>${txt}</span></li>`;
+  $("timeline").innerHTML = STAGES.map(([k, label, def]) => {
+    const [cls, html] = st[k] || ["", esc(def())];
+    const mark = { done: "OK", run: "...", fail: "!" }[cls] || "";
+    return `<div class="tl ${cls}"><div class="dot">${mark}</div><div><div class="t">${label}</div><div class="d">${html}</div></div></div>`;
   }).join("");
 }
 
 $("go").onclick = async () => {
   const msg = $("goMsg");
   msg.className = "msg";
-  $("go").disabled = true;
+  addTags($("tagInput").value);
+  $("tagInput").value = "";
+  if (checks().some(([k]) => k === "bad")) return refreshChecks();
+  state.busy = true;
+  refreshChecks();
   const upload = $("upload").checked;
   const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-  const st = { save: ["run", "chal raha hai…"] };
-  timeline(st);
+  $("timeline").dataset.live = "1";
   try {
-    if (seg("when") === "schedule" && !$("at").value) throw new Error("Schedule ka time chuno");
+    const when = seg("when");
+    let schedule = "";
+    if (when === "auto") schedule = "auto";
+    if (when === "schedule") {
+      if (!$("atDate").value || !$("atTime").value) throw new Error("Schedule ki date aur time chuno");
+      if (Date.parse(`${$("atDate").value}T${$("atTime").value}:00+05:30`) < Date.now() + 15 * 60_000) throw new Error("Schedule kam se kam 15 min aage ka hona chahiye");
+      schedule = `${$("atDate").value} ${$("atTime").value}`;
+    }
+    $("runLink").textContent = "Images + request save ho rahe hain…";
+    timeline({});
     await ensureBranch();
     for (const kind of ["poster", "thumbnail"]) {
       const im = state.images[kind];
       if (im) await putFile(`requests/${id}/${kind}.${im.ext}`, b64(await im.file.arrayBuffer()), `studio ${id}: ${kind}`);
     }
     const title = $("title").value.trim();
+    const desc = $("description").value.trim();
+    const want = seg("want");
     const req = {
       url: state.source.url,
       ratio: seg("ratio"),
       ...(title ? { title } : {}),
-      ...($("description").value.trim() ? { description: $("description").value.trim() } : {}),
-      ...(tagList().length ? { tags: tagList() } : {}),
+      ...(desc ? { description: desc } : {}),
+      ...(state.tags.length ? { tags: state.tags } : {}),
       spectrumStyle: seg("style"),
       spectrumPosition: seg("position"),
-      captions: seg("kind") === "lyrics",
+      captions: want !== "audio",
       privacy: seg("privacy"),
+      autoContrast: state.autoContrast,
+      aiDisclosure: aiOn(),
       owner: seg("owner"),
+      want,
       by: state.login,
     };
     await putFile(`requests/${id}/request.json`, b64text(JSON.stringify(req, null, 2) + "\n"), `studio ${id}: request`);
-    st.save = ["done", "✓"];
-    const when = seg("when");
-    const schedule = when === "auto" ? "auto" : when === "schedule" ? $("at").value.replace("T", " ") : "";
     const since = new Date(Date.now() - 60_000).toISOString();
     await gh(`/repos/${OWNER}/${REPO}/actions/workflows/repurpose.yml/dispatches`, {
       method: "POST",
       body: JSON.stringify({ ref: "main", inputs: { url: state.source.url, channel: $("channel").value, upload: String(upload), schedule, ratio: seg("ratio"), studio: id } }),
     });
-    st.run = ["run", "start ho raha hai…"];
-    timeline(st);
+    $("runLink").textContent = "Workflow start ho raha hai…";
     store.set("last", JSON.stringify({ id, since, upload }));
-    track(id, since, upload, st);
+    track(id, since, upload);
   } catch (e) {
-    st.save = ["fail", e.message];
-    timeline(st);
     msg.className = "msg bad";
     msg.textContent = `Ruk gaya: ${e.message}`;
-    $("go").disabled = false;
+    $("runLink").textContent = "";
+    delete $("timeline").dataset.live;
+    state.busy = false;
+    refreshChecks();
   }
 };
 
-async function track(id, since, upload, st = {}) {
-  st.save ??= ["done", "✓"];
-  let runUrl = "";
+function finalStages(res, upload) {
+  const j = res.jobs?.[0] || {};
+  const runA = safeLink(res.run, "run ka log");
+  const st = {};
+  if (res.status === "failed" || j.state === "failed") {
+    st.render = ["fail", `${esc(j.error || "Fail hua")}: ${runA}`];
+    return st;
+  }
+  st.render = ["done", "Video ban gayi"];
+  if (!upload) {
+    st.upload = ["", "Upload band tha"];
+    st.live = ["done", `${safeLink(res.run, "Artifacts → spectrum-renders")} (video, poster, thumbnail, details)`];
+    return st;
+  }
+  const ist = (iso) => `${new Date(iso).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" })} IST`;
+  const onYt = j.onYoutube || j.youtubeUrl;
+  if (res.status === "deferred") {
+    const again = `YouTube quota khatam: ${esc(j.deferredUntil || "")} (UTC) ke baad ${runA} me Re-run karo`;
+    st.upload = onYt ? ["done", "Upload ho gaya"] : ["fail", again];
+    st.thumb = onYt ? ["fail", again] : ["", "Upload ke baad"];
+    return st;
+  }
+  st.upload = ["done", "Upload ho gaya"];
+  st.thumb = j.thumbnailSet ? ["done", "Lag gaya"] : ["fail", "Thumbnail nahi laga (channel verified hona chahiye)"];
+  const later = j.publishAt && Date.parse(j.publishAt) > Date.now();
+  st.schedule = j.publishAt ? ["done", ist(j.publishAt)] : ["", "Abhi publish"];
+  st.live = j.youtubeUrl
+    ? ["done", safeLink(j.youtubeUrl)]
+    : later
+      ? ["run", `${ist(j.publishAt)} pe live hoga · ${safeLink("https://studio.youtube.com/", "YouTube Studio")}`]
+      : ["done", `Link public branch pe nahi rakha: ${safeLink("https://studio.youtube.com/", "YouTube Studio me dekho")}`];
+  return st;
+}
+
+async function track(id, since, upload) {
+  $("timeline").dataset.live = "1";
+  state.busy = true;
+  refreshChecks();
+  let run = null;
+  let misses = 0;
   for (;;) {
     try {
-      if (!runUrl) {
-        const runs = await gh(`/repos/${OWNER}/${REPO}/actions/workflows/repurpose.yml/runs?event=workflow_dispatch&created=>=${since}&per_page=30`);
-        const run = runs.workflow_runs.find((r) => r.display_title.includes(`studio:${id}`));
-        if (run) runUrl = run.html_url;
-      }
-      if (runUrl) st.run = ["run", `<a href="${runUrl}" target="_blank" rel="noopener">run dekho</a>`];
+      const runs = await gh(`/repos/${OWNER}/${REPO}/actions/workflows/repurpose.yml/runs?event=workflow_dispatch&created=>=${since}&per_page=30`);
+      run = runs.workflow_runs.find((r) => r.display_title.includes(`studio:${id}`)) || run;
+      if (run) $("runLink").innerHTML = `Workflow: ${safeLink(run.html_url, "run dekho")}`;
       const res = await getResult(id);
-      if (res?.status === "running") st.render = ["run", "chal raha hai (~10–20 min)"];
-      if (res && res.status !== "running") {
-        const j = res.jobs?.[0] || {};
-        st.run = ["done", `<a href="${res.run}" target="_blank" rel="noopener">✓ run</a>`];
-        if (res.status === "failed" || j.state === "failed") {
-          st.render = ["fail", esc(j.error || "fail hua, run ka log dekho")];
-        } else {
-          st.render = ["done", "✓"];
-          if (!upload) {
-            st.upload = ["", "upload band tha"];
-            st.live = ["done", `<a href="${res.run}" target="_blank" rel="noopener">Artifacts → spectrum-renders</a> (video, poster, thumbnail)`];
-          } else if (res.status === "deferred") {
-            st.upload = ["fail", `YouTube quota khatam: ${esc(j.deferredUntil || "")} (UTC) ke baad run ko Re-run karo`];
-          } else {
-            st.upload = ["done", j.thumbnailSet ? "✓ video + thumbnail" : "✓ video"];
-            st.live = ["done", j.youtubeUrl ? `<a href="${j.youtubeUrl}" target="_blank" rel="noopener">${j.youtubeUrl}</a>${j.publishAt ? ` · schedule ${new Date(j.publishAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} IST` : ""}` : "—"];
-          }
-        }
-        timeline(st);
-        $("timeline").querySelectorAll("li span:last-child").forEach((s, i) => (s.innerHTML = (st[STAGES[i][0]] || ["", "—"])[1]));
-        $("go").disabled = false;
-        store.set("last", null);
-        return;
+      const final = res && res.status !== "running";
+      // The run ended without writing a final result (e.g. it failed before the report step).
+      if (!final && run?.status === "completed" && ++misses >= 2) {
+        timeline({ render: ["fail", `Run ${esc(run.conclusion || "fail")} hua, result nahi aaya: ${safeLink(run.html_url, "log dekho")}`] });
+        break;
       }
-      timeline(st);
-      $("timeline").querySelectorAll("li span:last-child").forEach((s, i) => (s.innerHTML = (st[STAGES[i][0]] || ["", "baaki"])[1]));
+      if (final) {
+        timeline(finalStages(res, upload));
+        break;
+      }
+      timeline(res?.status === "running" ? { render: ["run", "Chal raha hai (~10–20 min): MP3 → captions → render"] } : {});
+      $("goMsg").textContent = "";
     } catch (e) {
       $("goMsg").textContent = `Status check: ${e.message} (dobara try karega)`;
     }
     await new Promise((r) => setTimeout(r, 15_000));
   }
+  store.set("last", null);
+  state.busy = false;
+  refreshChecks();
 }
 
 // ---------- boot ----------
 loadChannels();
-login();
+sourceTexts();
 updatePrompts();
-makeTitles();
-go(1);
+renderTags();
+login();
 const last = store.get("last");
 if (last && state.token) {
   const l = JSON.parse(last);
   go(5);
   track(l.id, l.since, l.upload);
-}
+} else go(Number(location.hash.match(/^#step-([0-5])$/)?.[1] ?? 0));

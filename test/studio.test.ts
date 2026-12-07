@@ -1,3 +1,4 @@
+import { createRequire } from "node:module";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -70,12 +71,14 @@ describe("user images", () => {
 
 describe("auto schedule slot", () => {
   const now = Date.parse("2030-01-01T10:00:00Z"); // 15:30 IST
-  it("next 18:00 IST when nothing is scheduled", () => {
-    expect(nextSlot([], now, "Asia/Kolkata", 86_400_000)).toBe("2030-01-01T12:30:00Z");
-    expect(nextSlot([], Date.parse("2030-01-01T12:10:00Z"), "Asia/Kolkata", 86_400_000)).toBe("2030-01-02T12:30:00Z");
+  it("next 08:00 / 13:00 / 19:30 IST slot at least 30 min away", () => {
+    expect(nextSlot([], now, "Asia/Kolkata")).toBe("2030-01-01T14:00:00Z"); // 19:30 IST
+    expect(nextSlot([], Date.parse("2030-01-01T13:40:00Z"), "Asia/Kolkata")).toBe("2030-01-02T02:30:00Z"); // next 08:00
+    expect(nextSlot([], Date.parse("2030-01-01T05:00:00Z"), "Asia/Kolkata")).toBe("2030-01-01T07:30:00Z"); // 13:00
   });
-  it("one interval after the latest future schedule", () => {
-    expect(nextSlot(["2029-12-31T12:30:00Z", "2030-01-03T12:30:00Z"], now, "Asia/Kolkata", 86_400_000)).toBe("2030-01-04T12:30:00Z");
+  it("the slot after the latest future schedule", () => {
+    expect(nextSlot(["2029-12-31T12:30:00Z", "2030-01-03T02:30:00Z"], now, "Asia/Kolkata")).toBe("2030-01-03T07:30:00Z");
+    expect(nextSlot(["2030-01-03T14:00:00Z"], now, "Asia/Kolkata")).toBe("2030-01-04T02:30:00Z");
   });
 });
 
@@ -132,10 +135,44 @@ describe("studio jobs", () => {
     expect(fs.existsSync(path.join(work, "video.mp4"))).toBe(false);
     expect(fs.existsSync(path.join(work, "user-poster.jpg"))).toBe(true);
     expect(again!.options.studio).toMatchObject({ request: "r2abcdef", userPoster: true, userThumbnail: false });
+    // Same-title uploads made before this request must not be reused for the retitled job.
+    expect(Date.parse(again!.options.studio!.appliedAt!)).toBeGreaterThan(Date.parse(job!.createdAt) - 1);
 
     orch.store.setState(job!.id, "scheduled", { youtubeVideoId: "vid" });
     const [kept] = await orch.enqueue({ urls: ["https://youtu.be/aaaaaaaaaaa"], ratio: "16:9", studio: { options: { request: "r3abcdef" } } });
     expect(kept!.state).toBe("scheduled");
     expect(kept!.options.studio?.request).toBe("r2abcdef");
+  });
+});
+
+describe("auto slots for a batch", () => {
+  it("gives each new video its own next free slot", async () => {
+    const dir = tmp("sts-");
+    const orch = new PipelineOrchestrator(loadConfig({ DATA_DIR: dir, WORK_DIR: dir } as NodeJS.ProcessEnv), logger);
+    const jobs = await orch.enqueue({ urls: ["https://youtu.be/aaaaaaaaaaa", "https://youtu.be/bbbbbbbbbbb"], ratio: "16:9", schedule: "auto" });
+    const [a, b] = jobs.map((j) => Date.parse(j.publishAt!));
+    expect(a).toBeGreaterThan(Date.now());
+    expect(b).toBeGreaterThan(a!);
+    const [again] = await orch.enqueue({ urls: ["https://youtu.be/aaaaaaaaaaa"], ratio: "16:9", schedule: "auto" });
+    expect(again!.publishAt).toBe(jobs[0]!.publishAt);
+  });
+});
+
+describe("studio result on the public branch", () => {
+  it("hides links and titles of uploads that are not public", async () => {
+    const { rows } = createRequire(import.meta.url)("../scripts/studio-result.cjs") as { rows: (j: unknown[]) => Array<Record<string, unknown>> };
+    const base = { state: "published", ratio: "9:16", metadata: { title: "T" }, youtubeUrl: "https://youtu.be/x" };
+    const [pub, unl, sched, past] = rows([
+      { ...base, options: { studio: { privacy: "public" } } },
+      { ...base, options: { studio: { privacy: "unlisted" } } },
+      { ...base, state: "scheduled", publishAt: "2999-01-01T00:00:00Z" },
+      { ...base, publishAt: "2000-01-01T00:00:00Z", options: { studio: { privacy: "private" } } },
+    ]);
+    expect(pub).toMatchObject({ youtubeUrl: "https://youtu.be/x", title: "T" });
+    expect(unl!.youtubeUrl).toBeUndefined();
+    expect(unl!.title).toBeUndefined();
+    expect(unl!.onYoutube).toBe(true);
+    expect(sched!.youtubeUrl).toBeUndefined();
+    expect(past!.youtubeUrl).toBe("https://youtu.be/x");
   });
 });
