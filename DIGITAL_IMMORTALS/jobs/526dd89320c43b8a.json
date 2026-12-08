@@ -1,0 +1,16 @@
+{
+  "assets": {},
+  "attempts": [],
+  "options": {
+    "upload": true
+  },
+  "id": "526dd89320c43b8a",
+  "idempotencyKey": "526dd89320c43b8aaaea1088f39c55b4f200436fd38e25abc790374e682fde6e",
+  "sourceUrl": "https://www.youtube.com/shorts/tTGoKEYjjgc",
+  "ratio": "9:16",
+  "publishAt": "2026-12-12T08:00:00Z",
+  "state": "rendered",
+  "deferredUntil": "2026-12-09T08:05:00.000Z",
+  "createdAt": "2026-12-08T14:24:07.554Z",
+  "updatedAt": "2026-12-08T14:32:32.502Z"
+}
