@@ -1,0 +1,25 @@
+name: studio-queue
+# No secrets: starts waiting Song to Short Studio requests (one run per channel at a time).
+# repurpose.yml also does this when each run ends; this cron catches requests left over by a crashed run
+# or saved by the page just after a run's last step.
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: write
+concurrency:
+  group: studio-queue
+  cancel-in-progress: false
+jobs:
+  drain:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, sparse-checkout: scripts }
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            await require(`${process.env.GITHUB_WORKSPACE}/scripts/studio-queue.cjs`)({ github, context });

@@ -90,6 +90,7 @@ on:
 permissions:
   contents: write # push job records to the spectrum-state branch
   issues: write
+  actions: write # start the next queued Studio request
 
 concurrency:
   group: repurpose-${{ inputs.channel }}
@@ -305,3 +306,11 @@ jobs:
             const deferred = upload && jobs.some((j) => j.deferredUntil && !["scheduled", "published"].includes(j.state));
             const status = process.env.OUTCOME !== "success" ? "failed" : deferred ? "deferred" : "done";
             await require(`${process.env.GITHUB_WORKSPACE}/scripts/studio-result.cjs`)({ github, context, id: process.env.STUDIO, status, jobs, upload });
+      - name: Start the next queued studio request
+        if: always() && hashFiles('scripts/studio-queue.cjs') != ''
+        uses: actions/github-script@v7
+        env:
+          IN_CHANNEL: ${{ inputs.channel }}
+        with:
+          script: |
+            await require(`${process.env.GITHUB_WORKSPACE}/scripts/studio-queue.cjs`)({ github, context, channel: process.env.IN_CHANNEL });
