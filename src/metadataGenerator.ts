@@ -35,6 +35,8 @@ export function buildPrompt(src: SourceMetadata, ratio: AspectRatio, cfg: Pick<C
     "- description: first 2 lines are the hook (they show above the fold); then 3-5 short key takeaways as bullet lines;",
     "  add chapter timestamps ONLY if the source description has real timestamps; then a line of 3 relevant hashtags. No links unless provided below. Max 4500 characters.",
     "- tags: 12-20 high-intent search phrases, lowercase, no '#', no commas inside a tag, mix broad and long-tail.",
+    "  tags[0] is the primary search keyword (Latin script, as people type it in search). Put it verbatim in the title and in the first sentence of the description,",
+    "  and use tags[1] and tags[2] within the first 200 characters of the description.",
     "- thumbnailHeadline: 2-5 punchy words that COMPLEMENT the title (do not repeat it), readable at small size.",
     "- subject: the main subject in English, 1-4 words. For devotional audio (bhajan, aarti, chalisa, mantra, stotra) this is the deity, e.g. \"Shani Dev\", \"Lord Hanuman\".",
     "- imageQueries: 3-5 English Wikimedia Commons search phrases for a traditional painting/illustration of the subject, most specific first (e.g. \"Shani deity painting\", \"Shani raja ravi varma\").",
@@ -98,23 +100,59 @@ export function normalizeHeadline(h: string, fallback: string): string {
   return use.slice(0, LIMITS.headlineWords).join(" ");
 }
 
+/** SEO scorers (vidIQ, TubeBuddy) want the primary keyword in the title, the top keywords in the first 200 characters, and 10+ tags. */
+const SEO = { titleChars: 70, descKeywords: 3, descHead: 200, minTags: 10 } as const;
+
+const contains = (text: string, kw: string) => text.toLowerCase().includes(kw.toLowerCase());
+const titleCase = (s: string) => s.replace(/(^|\s)(\p{Ll})/gu, (_, sp: string, c: string) => sp + c.toUpperCase());
+
+/** Search phrases for the song's subject, to reach 10+ tags when the source has few. */
+export function subjectTags(subject: string | undefined): string[] {
+  const name = subject?.replace(/^(Lord|Maa|Shri) /i, "").trim().toLowerCase();
+  if (!name) return [];
+  return [subject!.toLowerCase(), `${name} bhajan`, `${name} song`, `${name} aarti`, `${name} mantra`, `${name} status`, `jai ${name}`, "bhakti song", "devotional song", "hindi bhajan", "bhajan"];
+}
+
+/** Put the primary keyword in the title when it fits under the length scorers treat as "not too long". */
+export function seoTitle(title: string, keyword: string | undefined, shorts: boolean): string {
+  const base = title.replace(/\s*#shorts\b/i, "").trim();
+  if (!keyword || contains(base, keyword)) return title;
+  const withKw = `${base} | ${titleCase(keyword)}`;
+  return [...withKw].length + (shorts ? 8 : 0) <= SEO.titleChars ? (shorts ? `${withKw} #Shorts` : withKw) : title;
+}
+
+/** Make the top keywords appear in the first 200 characters (keeping the first hook line on top when it fits). */
+export function seoDescription(description: string, keywords: string[]): string {
+  const missing = keywords.filter((k) => !contains([...description].slice(0, SEO.descHead).join(""), k));
+  if (!missing.length) return description;
+  const line = keywords.map(titleCase).join(" | ");
+  const nl = description.indexOf("\n");
+  const first = nl < 0 ? description : description.slice(0, nl);
+  if (first && [...first].length + [...line].length + 1 <= SEO.descHead) return nl < 0 ? `${first}\n${line}` : `${first}\n${line}${description.slice(nl)}`;
+  return description ? `${line}\n${description}` : line;
+}
+
 export function normalizeMetadata(raw: Partial<GeneratedMetadata>, src: SourceMetadata, ratio: AspectRatio, cfg: Pick<Config, "CTA_TEXT" | "CTA_LINKS">): GeneratedMetadata {
   let title = stripAngle(raw.title ?? "").replace(/\s+/g, " ").trim() || stripAngle(src.title);
   if (ratio === "9:16" && !/#shorts/i.test(title)) title = `${clampChars(title, LIMITS.title - 8)} #Shorts`;
   title = clampChars(title, LIMITS.title);
 
-  let description = stripAngle(raw.description ?? "").trim() || stripAngle(src.description);
+  const subject = stripAngle(raw.subject ?? "").replace(/\s+/g, " ").trim().slice(0, 60) || undefined;
+  let tags = normalizeTags([...(raw.tags ?? []), ...(ratio === "9:16" ? ["shorts"] : []), ...src.tags]);
+  if (tags.length < SEO.minTags) tags = normalizeTags([...tags, ...subjectTags(subject)]);
+  const keywords = tags.filter((t) => t !== "shorts").slice(0, SEO.descKeywords);
+  title = seoTitle(title, keywords[0], ratio === "9:16");
+
+  let description = seoDescription(stripAngle(raw.description ?? "").trim() || stripAngle(src.description), keywords);
   const cta = [cfg.CTA_TEXT, ...(cfg.CTA_LINKS?.split(/[\n,]\s*/).filter(Boolean) ?? [])].filter(Boolean).join("\n");
   if (cta && !description.includes(cta)) description = `${description}\n\n${cta}`;
   if (ratio === "9:16" && !/#shorts/i.test(description)) description = `${description}\n\n#Shorts`;
   description = clampBytes(description, LIMITS.description);
 
-  const tags = normalizeTags([...(raw.tags ?? []), ...(ratio === "9:16" ? ["shorts"] : []), ...src.tags]);
   const thumbnailHeadline = normalizeHeadline(raw.thumbnailHeadline ?? "", title.replace(/#\w+/g, "").split(/\s+/).slice(0, 4).join(" "));
   const visualDirection =
     (raw.visualDirection ?? "").trim() ||
     `Cinematic abstract artwork evoking the mood of "${src.title}", deep gradient colours, soft volumetric light, rich detail, no text.`;
-  const subject = stripAngle(raw.subject ?? "").replace(/\s+/g, " ").trim().slice(0, 60) || undefined;
   const imageQueries = (raw.imageQueries ?? []).map((q) => stripAngle(String(q)).replace(/\s+/g, " ").trim()).filter(Boolean).slice(0, 5);
   if (subject && !imageQueries.length) imageQueries.push(`${subject} painting`, subject);
   return { title, description, tags, thumbnailHeadline, visualDirection, subject, imageQueries };
