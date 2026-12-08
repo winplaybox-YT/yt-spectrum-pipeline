@@ -85,7 +85,7 @@ describe("deity keywords", () => {
 });
 
 describe("deity compounds", () => {
-  it("matches maha compounds and skips the weekday Shanivar and skips the weekday Shanivar", async () => {
+  it("matches maha compounds and skips the weekday Shanivar", async () => {
     const { findDeity } = await import("../src/deities.js");
     expect(findDeity("Mahalakshmi Aarti")?.en).toBe("Maa Lakshmi");
     expect(findDeity("Krishna Bhajan | Sung by Jaishankar")?.en).toBe("Lord Krishna");
@@ -94,5 +94,40 @@ describe("deity compounds", () => {
     expect(findDeity("Shirdi Sai Baba Aarti #SaiRam")?.en).toBe("Sai Baba");
     expect(findDeity("Shanivar Special | Hanuman Chalisa")?.en).toBe("Lord Hanuman");
     expect(findDeity("शनिवार स्पेशल")).toBeUndefined();
+  });
+});
+
+describe("SEO score", () => {
+  const shiv = { ...src, title: "शिव पंचाक्षर स्तोत्र का अलौकिक पाठ", description: "'नमः शिवाय' के प्रत्येक अक्षर में महादेव की असीम शक्ति समाई है। सुनिए शिव पंचाक्षर स्तोत्र और पाएं आत्मिक शांति। पंचाक्षरी मंत्र का पावन पाठ।", tags: [] };
+
+  it("puts the primary keyword in the title and the top keywords in the first 200 characters", () => {
+    const m = normalizeMetadata({ ...shiv, tags: ["shiv panchakshar stotram", "lord shiva stotram", "har har mahadev bhajan", "om namah shivaya"] }, shiv, "9:16", cfg);
+    expect(m.title).toBe("शिव पंचाक्षर स्तोत्र का अलौकिक पाठ | Shiv Panchakshar Stotram #Shorts");
+    expect([...m.title].length).toBeLessThanOrEqual(70);
+    const head = [...m.description].slice(0, 200).join("").toLowerCase();
+    for (const k of ["shiv panchakshar stotram", "lord shiva stotram", "har har mahadev bhajan"]) expect(head).toContain(k);
+    expect(m.description.startsWith("'नमः शिवाय'")).toBe(false);
+  });
+
+  it("keeps a title that already has the keyword, and one too long to add it", () => {
+    expect(normalizeMetadata({ title: "Shiv Tandav Stotram 🔱", tags: ["shiv tandav stotram"] }, src, "16:9", cfg).title).toBe("Shiv Tandav Stotram 🔱");
+    const long = "x".repeat(60);
+    expect(normalizeMetadata({ title: long, tags: ["shiv tandav stotram"] }, src, "16:9", cfg).title).toBe(long);
+  });
+
+  it("adds no devotional tags for a non-deity subject", () => {
+    expect(normalizeMetadata({ subject: "Rainy night" }, { ...src, tags: [] }, "16:9", cfg).tags).not.toContain("bhajan");
+  });
+
+  it("tops up tags for every canonical deity subject", async () => {
+    const { DEITIES } = await import("../src/deities.js");
+    for (const d of DEITIES) expect(normalizeMetadata({ subject: d.en }, { ...src, tags: [] }, "16:9", cfg).tags.length).toBeGreaterThanOrEqual(10);
+  });
+
+  it("reaches 10 tags from the deity when the source has none", () => {
+    const m = normalizeMetadata({ subject: "Lord Shiva" }, shiv, "9:16", cfg);
+    expect(m.tags.length).toBeGreaterThanOrEqual(10);
+    expect(m.tags).toContain("shiva bhajan");
+    expect(m.title).toContain("| Lord Shiva #Shorts");
   });
 });
