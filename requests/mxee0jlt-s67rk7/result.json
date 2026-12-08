@@ -1,7 +1,13 @@
 {
-  "status": "running",
+  "status": "done",
   "upload": false,
   "run": "https://github.com/winplaybox-YT/yt-spectrum-pipeline/actions/runs/48025668897",
-  "updatedAt": "2026-12-08T09:04:38.547Z",
-  "jobs": []
+  "updatedAt": "2026-12-08T09:18:12.397Z",
+  "jobs": [
+    {
+      "state": "rendered",
+      "ratio": "9:16",
+      "title": "मन की शांति के लिए सुनें पावन शिव चालीसा #Shorts"
+    }
+  ]
 }
