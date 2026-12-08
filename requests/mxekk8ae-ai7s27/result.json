@@ -1,7 +1,15 @@
 {
-  "status": "running",
+  "status": "done",
   "upload": true,
   "run": "https://github.com/winplaybox-YT/yt-spectrum-pipeline/actions/runs/48044758268",
-  "updatedAt": "2026-12-08T10:56:28.774Z",
-  "jobs": []
+  "updatedAt": "2026-12-08T11:09:35.149Z",
+  "jobs": [
+    {
+      "state": "scheduled",
+      "ratio": "9:16",
+      "onYoutube": true,
+      "publishAt": "2026-12-11T07:30:00Z",
+      "thumbnailSet": true
+    }
+  ]
 }
