@@ -1,0 +1,18 @@
+{
+  "url": "https://www.youtube.com/shorts/zuQmWEv-icU",
+  "ratio": "auto",
+  "spectrumStyle": "mirror",
+  "spectrumPosition": "bottom",
+  "spectrumSize": "m",
+  "spectrumDensity": "low",
+  "captionStyle": "karaoke",
+  "captionSize": "m",
+  "captionPlacement": "below",
+  "captions": true,
+  "privacy": "public",
+  "autoContrast": true,
+  "aiDisclosure": false,
+  "owner": "myself",
+  "want": "lyrics",
+  "by": "Winplaybox"
+}
