@@ -66,3 +66,10 @@ describe("free fallback without AI", () => {
     expect(warn).toHaveLength(1);
   });
 });
+
+describe("deity priority", () => {
+  it("prefers the deity in the title over related songs in the description", async () => {
+    const { withDeity } = await import("../src/metadataGenerator.js");
+    expect(withDeity({}, { ...src, title: "Om Namah Shivaya", description: "Also listen: Hanuman Chalisa" }).subject).toBe("Lord Shiva");
+  });
+});

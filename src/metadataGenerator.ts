@@ -123,7 +123,8 @@ export function normalizeMetadata(raw: Partial<GeneratedMetadata>, src: SourceMe
 /** Without an AI subject, detect the deity from the source title/tags so the free Commons poster still shows the right god. */
 export function withDeity(raw: Partial<GeneratedMetadata>, src: SourceMetadata): Partial<GeneratedMetadata> {
   if (raw.subject?.trim()) return raw;
-  const deity = findDeity(`${src.title} ${src.tags.join(" ")} ${src.description.slice(0, 500)}`);
+  // Title first: a description often lists related songs about other deities.
+  const deity = findDeity(src.title) ?? findDeity(src.tags.join(" ")) ?? findDeity(src.description.slice(0, 500));
   if (!deity) return raw;
   return {
     ...raw,
