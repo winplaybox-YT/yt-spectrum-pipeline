@@ -968,8 +968,9 @@ $("go").onclick = async () => {
     await putFile(`requests/${id}/request.json`, b64text(JSON.stringify(req, null, 2) + "\n"), `studio ${id}: request`);
     const since = new Date(Date.now() - 60_000).toISOString();
     const channel = $("channel").value;
-    // One run per channel runs and GitHub keeps only one waiting: a second dispatch would cancel the waiting one.
-    const queued = await channelHasWaitingRun(channel);
+    // While the channel has any live run, only save: that run's last step starts the oldest saved request,
+    // so requests go one by one in order and never hit GitHub's one-waiting-run limit.
+    const queued = await channelBusy(channel);
     if (!queued)
       await gh(`/repos/${OWNER}/${REPO}/actions/workflows/repurpose.yml/dispatches`, {
         method: "POST",
@@ -988,9 +989,9 @@ $("go").onclick = async () => {
   refreshChecks();
 };
 
-async function channelHasWaitingRun(channel) {
+async function channelBusy(channel) {
   const runs = await gh(`/repos/${OWNER}/${REPO}/actions/workflows/repurpose.yml/runs?per_page=50`);
-  return runs.workflow_runs.some((r) => ["queued", "pending", "waiting", "requested"].includes(r.status) && r.display_title.startsWith(`repurpose ${channel} `));
+  return runs.workflow_runs.some((r) => r.status !== "completed" && r.display_title.startsWith(`repurpose ${channel} `));
 }
 
 /** Clear the per-video fields (URL, images, title, description, tags, rights) and keep the look + publish choices. */

@@ -1,6 +1,7 @@
 name: studio-queue
 # No secrets: starts waiting Song to Short Studio requests (one run per channel at a time).
-# repurpose.yml also does this when each run ends; this cron catches requests left over by a crashed run.
+# repurpose.yml also does this when each run ends; this cron catches requests left over by a crashed run
+# or saved by the page just after a run's last step.
 on:
   schedule:
     - cron: "*/15 * * * *"
