@@ -1,6 +1,7 @@
 // Song to Short Studio: a static GitHub Pages front end for the repurpose workflow (design: Claude "Song to Short Studio - Steps").
 // Uploads the optional poster/thumbnail + request.json to requests/<id>/ on the spectrum-uploads branch,
-// dispatches repurpose.yml with studio=<id>, then polls the run and requests/<id>/result.json.
+// dispatches repurpose.yml with studio=<id> (or leaves it queued while the channel has a run waiting:
+// scripts/studio-queue.cjs starts it when that run ends), then polls the run and requests/<id>/result.json.
 import { findDeity } from "./deities.js";
 import { overlayLayout, scrimStops, barCountFor, paletteFromPixels, scrimFor, SAFE, GOLD } from "./layout.js";
 
@@ -368,6 +369,7 @@ document.querySelectorAll(".copy").forEach(
 );
 
 const EXT = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
+const imageSetters = {};
 const loadImg = (src) => new Promise((ok, bad) => Object.assign(new Image(), { crossOrigin: "anonymous", onload() { ok(this); }, onerror: bad, src }));
 document.querySelectorAll(".imgcard").forEach((card) => {
   const kind = card.dataset.kind;
@@ -401,6 +403,7 @@ document.querySelectorAll(".imgcard").forEach((card) => {
     renderHeader();
     refreshChecks();
   };
+  imageSetters[kind] = set;
   card.querySelectorAll(".pick").forEach((b) => (b.onclick = (e) => (e.preventDefault(), input.click())));
   input.onchange = () => set(input.files[0]);
   full.querySelector(".remove").onclick = (e) => (e.preventDefault(), set(null));
@@ -928,7 +931,6 @@ $("go").onclick = async () => {
   refreshChecks();
   const upload = $("upload").checked;
   const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-  $("timeline").dataset.live = "1";
   try {
     const when = seg("when");
     let schedule = "";
@@ -938,8 +940,7 @@ $("go").onclick = async () => {
       if (Date.parse(`${$("atDate").value}T${$("atTime").value}:00+05:30`) < Date.now() + 15 * 60_000) throw new Error("Schedule kam se kam 15 min aage ka hona chahiye");
       schedule = `${$("atDate").value} ${$("atTime").value}`;
     }
-    $("runLink").textContent = "Images + request save ho rahe hain…";
-    timeline({});
+    msg.textContent = "Images + request save ho rahe hain…";
     await ensureBranch();
     for (const kind of ["poster", "thumbnail"]) {
       const im = state.images[kind];
@@ -962,25 +963,108 @@ $("go").onclick = async () => {
       owner: seg("owner"),
       want,
       by: state.login,
+      queue: { channel: $("channel").value, inputs: { url: state.source.url, upload: String(upload), schedule, ratio: seg("ratio") } },
     };
     await putFile(`requests/${id}/request.json`, b64text(JSON.stringify(req, null, 2) + "\n"), `studio ${id}: request`);
     const since = new Date(Date.now() - 60_000).toISOString();
-    await gh(`/repos/${OWNER}/${REPO}/actions/workflows/repurpose.yml/dispatches`, {
-      method: "POST",
-      body: JSON.stringify({ ref: "main", inputs: { url: state.source.url, channel: $("channel").value, upload: String(upload), schedule, ratio: seg("ratio"), studio: id } }),
-    });
-    $("runLink").textContent = "Workflow start ho raha hai…";
-    store.set("last", JSON.stringify({ id, since, upload }));
+    const channel = $("channel").value;
+    // One run per channel runs and GitHub keeps only one waiting: a second dispatch would cancel the waiting one.
+    const queued = await channelHasWaitingRun(channel);
+    if (!queued)
+      await gh(`/repos/${OWNER}/${REPO}/actions/workflows/repurpose.yml/dispatches`, {
+        method: "POST",
+        body: JSON.stringify({ ref: "main", inputs: { ...req.queue.inputs, channel, studio: id } }),
+      });
+    addJob({ id, since, upload, channel, title: title || state.source.title || state.source.videoId, at: Date.now() });
+    resetForNext();
+    msg.className = "msg ok";
+    msg.innerHTML = `${queued ? "Line me lag gaya: is channel ka pichla video khatam hote hi apne aap shuru hoga." : "Shuru ho gaya."} Ab agla video daal sakte ho. <button class="btn-ghost" data-go="1">+ Agla video</button>`;
     track(id, since, upload);
   } catch (e) {
     msg.className = "msg bad";
     msg.textContent = `Ruk gaya: ${e.message}`;
-    $("runLink").textContent = "";
-    delete $("timeline").dataset.live;
-    state.busy = false;
-    refreshChecks();
   }
+  state.busy = false;
+  refreshChecks();
 };
+
+async function channelHasWaitingRun(channel) {
+  const runs = await gh(`/repos/${OWNER}/${REPO}/actions/workflows/repurpose.yml/runs?per_page=50`);
+  return runs.workflow_runs.some((r) => ["queued", "pending", "waiting", "requested"].includes(r.status) && r.display_title.startsWith(`repurpose ${channel} `));
+}
+
+/** Clear the per-video fields (URL, images, title, description, tags, rights) and keep the look + publish choices. */
+function resetForNext() {
+  $("url").value = "";
+  state.source = null;
+  $("urlMsg").className = "msg";
+  $("urlMsg").textContent = "";
+  $("rights").checked = false;
+  for (const kind of ["poster", "thumbnail"]) imageSetters[kind]?.(null);
+  $("title").value = "";
+  $("description").value = "";
+  state.titleIdx = -1;
+  state.tags = [];
+  state.aiDisclosure = null;
+  renderTags();
+  sourceTexts();
+  makeTitles();
+}
+
+// ---------- my queue (localStorage): every request sent from this browser, newest first ----------
+const JOBS_MAX = 20;
+function loadJobs() {
+  try {
+    const list = JSON.parse(store.get("jobs") || "[]");
+    return Array.isArray(list) ? list.filter((j) => j && /^[a-z0-9-]{6,64}$/.test(j.id) && Date.now() - (j.at || 0) < 7 * 86400_000) : [];
+  } catch {
+    return [];
+  }
+}
+function saveJobs(list) {
+  store.set("jobs", JSON.stringify(list.slice(0, JOBS_MAX)));
+}
+function addJob(job) {
+  saveJobs([job, ...loadJobs().filter((j) => j.id !== job.id)]);
+  renderQueue();
+}
+function updateJob(id, patch) {
+  saveJobs(loadJobs().map((j) => (j.id === id ? { ...j, ...patch } : j)));
+  renderQueue();
+}
+const STATUS_TEXT = { queued: ["", "Line me"], running: ["run", "Chal raha hai"], done: ["done", "Ho gaya"], deferred: ["warn", "Quota: baad me"], failed: ["fail", "Fail"] };
+function renderQueue() {
+  const list = loadJobs();
+  $("queueCard").classList.toggle("hidden", !list.length);
+  $("queue").innerHTML = list
+    .map((j) => {
+      const [cls, text] = STATUS_TEXT[j.status || "queued"] || STATUS_TEXT.queued;
+      const pct = j.status === "running" && j.pct !== undefined ? ` ${j.pct}%` : "";
+      return `<button class="qrow${live.id === j.id ? " on" : ""}" data-job="${esc(j.id)}"><span class="qt">${esc(j.title || j.id)}</span><span class="qm">${esc(j.channel || "")} · ${esc(new Date(j.at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "short", timeStyle: "short" }))}</span><span class="qs ${cls}">${esc(text + pct)}</span></button>`;
+    })
+    .join("");
+}
+$("queue").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-job]");
+  const j = b && loadJobs().find((x) => x.id === b.dataset.job);
+  if (j && j.id !== live.id) track(j.id, j.since, j.upload);
+});
+/** Light status poll for every unfinished request in the list (the watched one is polled in detail by track). */
+async function pollQueue() {
+  if (!state.token) return;
+  for (const j of loadJobs().filter((x) => !["done", "failed", "deferred"].includes(x.status))) {
+    if (j.id === live.id) continue;
+    try {
+      const res = await getResult(j.id);
+      if (!res) continue;
+      if (res.status !== "running") updateJob(j.id, { status: ["done", "failed", "deferred"].includes(res.status) ? res.status : "done" });
+      else {
+        const p = await getProgress(j.id);
+        updateJob(j.id, { status: "running", pct: Math.round(overall(p?.phase === "done" ? "live" : p?.phase ?? "setup", p?.pct ?? 0, j.upload)) });
+      }
+    } catch {}
+  }
+}
 
 function finalStages(res, upload) {
   const j = res.jobs?.[0] || {};
@@ -1049,7 +1133,7 @@ function overall(phase, pct, upload) {
   const before = w.slice(0, Math.max(0, i)).reduce((a, b) => a + b, 0);
   return Math.min(100, ((before + (w[i] || 0) * ((pct ?? 0) / 100)) / total) * 100);
 }
-const live = { since: 0, phase: "", phaseAt: 0, pct0: 0, pct: 0, label: "", timer: 0 };
+const live = { since: 0, phase: "", phaseAt: 0, pct0: 0, pct: 0, label: "", timer: 0, gen: 0, id: "" };
 function showProgress(phase, pct, label, upload, cls = "") {
   const box = $("progress");
   box.classList.remove("hidden");
@@ -1112,9 +1196,14 @@ function runningStages(phase, html) {
 }
 
 async function track(id, since, upload) {
+  const gen = ++live.gen;
+  live.id = id;
+  live.phase = "";
   $("timeline").dataset.live = "1";
-  state.busy = true;
-  refreshChecks();
+  timeline({}, upload);
+  $("progress").classList.add("hidden");
+  $("runLink").textContent = "";
+  renderQueue();
   live.since = Date.parse(since) + 60_000;
   clearInterval(live.timer);
   live.timer = setInterval(tickElapsed, 1000);
@@ -1123,6 +1212,7 @@ async function track(id, since, upload) {
   let tick = 0;
   let res = null;
   for (;; tick++) {
+    if (gen !== live.gen) return;
     try {
       if (!run || run.status !== "completed") {
         const runs = await gh(`/repos/${OWNER}/${REPO}/actions/workflows/repurpose.yml/runs?event=workflow_dispatch&created=>=${since}&per_page=30`);
@@ -1133,8 +1223,10 @@ async function track(id, since, upload) {
         live.since = Date.parse(run.run_started_at || run.created_at) || live.since;
       }
       if (!run || run.status === "completed" || tick % 4 === 0) res = await getResult(id);
+      if (gen !== live.gen) return;
       const final = res && res.status !== "running";
       if (final) {
+        updateJob(id, { status: ["done", "failed", "deferred"].includes(res.status) ? res.status : "done" });
         const st = finalStages(res, upload);
         timeline(st, upload);
         const failed = Object.values(st).some(([c]) => c === "fail");
@@ -1145,14 +1237,17 @@ async function track(id, since, upload) {
       if (run?.status === "completed" && ++misses >= 2) {
         timeline({ [live.phase && PHASE_KEYS.includes(live.phase) ? live.phase : "setup"]: ["fail", `Run ${esc(run.conclusion || "fail")} hua, result nahi aaya: ${safeLink(run.html_url, "log dekho")}`] }, upload);
         showProgress(live.phase || "setup", live.pct, `Run ${run.conclusion || "fail"} hua`, upload, "fail");
+        updateJob(id, { status: "failed" });
         break;
       }
       if (!run || run.status === "queued" || run.status === "waiting" || run.status === "pending") {
-        const why = run?.status === "waiting" || run?.status === "pending" ? "Is channel ka pichla run khatam hone ka wait" : "GitHub runner milne ka wait";
+        const why = !run || run.status === "waiting" || run.status === "pending" ? "Is channel ka pichla video khatam hone ka wait" : "GitHub runner milne ka wait";
         timeline(runningStages("queue", why), upload);
-        showProgress("queue", 50, run ? "Queue me" : "Workflow start ho raha hai…", upload);
+        showProgress("queue", 50, "Line me", upload);
       } else {
         const p = await getProgress(id);
+        if (gen !== live.gen) return;
+        updateJob(id, { status: "running", pct: Math.round(overall(p?.phase === "done" ? "live" : p?.phase ?? "setup", p?.pct ?? 0, upload)) });
         if (p) {
           const phase = p.phase === "done" ? "live" : p.phase;
           timeline(runningStages(phase, progressDetail(p)), upload);
@@ -1169,17 +1264,15 @@ async function track(id, since, upload) {
           showProgress(inPipe ? "audio" : "setup", inPipe ? 0 : pct, inPipe ? "MP3 (OVD)" : `Setup ${Math.round(pct)}%`, upload);
         }
       }
-      $("goMsg").textContent = "";
+      $("trackMsg").textContent = "";
     } catch (e) {
-      $("goMsg").textContent = `Status check: ${e.message} (dobara try karega)`;
+      if (gen === live.gen) $("trackMsg").textContent = `Status check: ${e.message} (dobara try karega)`;
     }
     await new Promise((r) => setTimeout(r, document.hidden ? 15_000 : 5_000));
   }
+  if (gen !== live.gen) return;
   clearInterval(live.timer);
   tickElapsed();
-  store.set("last", null);
-  state.busy = false;
-  refreshChecks();
 }
 
 // ---------- boot ----------
@@ -1188,9 +1281,19 @@ sourceTexts();
 updatePrompts();
 renderTags();
 login();
+// Older page versions kept only the last request.
 const last = store.get("last");
-if (last && state.token) {
-  const l = JSON.parse(last);
+if (last) {
+  try {
+    const l = JSON.parse(last);
+    if (!loadJobs().some((j) => j.id === l.id)) saveJobs([{ ...l, title: l.id, at: Date.parse(l.since) || Date.now() }, ...loadJobs()]);
+  } catch {}
+  store.set("last", null);
+}
+renderQueue();
+const watch = state.token && loadJobs().find((j) => !["done", "failed", "deferred"].includes(j.status));
+if (watch) {
   go(5);
-  track(l.id, l.since, l.upload);
+  track(watch.id, watch.since, watch.upload);
 } else go(Number(location.hash.match(/^#step-([0-5])$/)?.[1] ?? 0));
+setInterval(pollQueue, 30_000);
