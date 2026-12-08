@@ -1,4 +1,6 @@
 // Song to Short Studio: a static GitHub Pages front end for the repurpose workflow (design: Claude "Song to Short Studio - Steps").
+// The same page also runs inside creator.winplaybox.in (<body data-backend="creator">): there it talks to the Creator API,
+// uses the Creator login + connected YouTube channels, and keeps requests and images private on the Creator server.
 // Uploads the optional poster/thumbnail + request.json to requests/<id>/ on the spectrum-uploads branch,
 // dispatches repurpose.yml with studio=<id> (or leaves it queued while the channel has a run waiting:
 // scripts/studio-queue.cjs starts it when that run ends), then polls the run and requests/<id>/result.json.
@@ -24,6 +26,67 @@ const safeLink = (u, text) => {
   }
 };
 const bytes = (s) => new TextEncoder().encode(s).length;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ---------- Creator backend (creator.winplaybox.in) ----------
+const CREATOR = document.body.dataset.backend === "creator";
+const CREATOR_APIS = ["https://creator-api.winplaybox.in", "http://localhost:8000", "http://127.0.0.1:8000"];
+/** Only known Creator API origins: the session token is sent there. */
+const CAPI = (() => {
+  const want = new URLSearchParams(location.search).get("api");
+  return CREATOR_APIS.includes(want) ? want : CREATOR_APIS[location.hostname === "localhost" || location.hostname === "127.0.0.1" ? 1 : 0];
+})();
+const creatorSession = () => {
+  try {
+    return JSON.parse(localStorage.getItem("ci_session") || "null");
+  } catch {
+    return null;
+  }
+};
+const adminToken = () => {
+  try {
+    const t = JSON.parse(sessionStorage.getItem("ci_admin_2fa") || "null");
+    return t && t.exp > Date.now() ? t.token : null;
+  } catch {
+    return null;
+  }
+};
+let refreshing = null;
+function refreshSession() {
+  refreshing ??= fetch(`${CAPI}/v1/auth/refresh`, { method: "POST", credentials: "include" })
+    .then(async (r) => {
+      if (!r.ok) return false;
+      localStorage.setItem("ci_session", JSON.stringify(await r.json()));
+      return true;
+    })
+    .catch(() => false)
+    .finally(() => (refreshing = null));
+  return refreshing;
+}
+async function capiRaw(path, opts = {}) {
+  const send = () => {
+    const s = creatorSession();
+    const admin = adminToken();
+    return fetch(`${CAPI}${path}`, {
+      ...opts,
+      cache: "no-store",
+      credentials: "include",
+      headers: { ...(s ? { Authorization: `Bearer ${s.access_token}` } : {}), ...(admin ? { "X-Admin-Token": admin } : {}), ...(opts.body && !(opts.body instanceof FormData) ? { "Content-Type": "application/json" } : {}), ...(opts.headers || {}) },
+    });
+  };
+  let res = await send();
+  if (res.status === 401 && (await refreshSession())) res = await send();
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    const d = body.detail;
+    const err = new Error(typeof d === "string" ? d : d?.message || d?.error || (Array.isArray(d) ? d[0]?.msg : "") || `Request failed (${res.status})`);
+    err.status = res.status;
+    err.code = d?.error;
+    throw err;
+  }
+  return res;
+}
+const capi = async (path, opts) => (await capiRaw(path, opts)).json();
 
 const state = {
   view: 0,
@@ -101,7 +164,34 @@ function tokenLink() {
   const p = new URLSearchParams({ name: "Song to Short Studio", description: "Studio page: upload images + start the repurpose workflow (yt-spectrum-pipeline only)", target_name: OWNER, expires_in: "365", contents: "write", actions: "write" });
   return `https://github.com/settings/personal-access-tokens/new?${p}`;
 }
+async function creatorLogin() {
+  const say = (html) => {
+    $("login").innerHTML = `<div class="card-title">Login</div><p class="muted">${html}</p>`;
+    showLogin(true);
+  };
+  const s = creatorSession();
+  if (!s) return say(`Creator me <a href="/login" target="_top">login karo</a>.`);
+  try {
+    const a = await capi("/v1/admin/access");
+    if (!a.platform_admin) return say("Song to Short Studio sirf super admin ke liye hai.");
+    if (!adminToken()) return say(`Pehle <a href="/admin" target="_top">Super admin</a> me 2FA verify karo, phir ye page reload karo.`);
+    await loadChannels();
+    state.token = "creator";
+    state.login = s.user?.display_name || s.user?.email || "Myself";
+    showLogin(false);
+    await pollQueue();
+    const watch = loadJobs().find((j) => !["done", "failed", "deferred"].includes(j.status));
+    if (watch && state.view === 0) {
+      go(5);
+      track(watch.id, watch.since, watch.upload);
+    }
+  } catch (e) {
+    if (e.code === "admin_2fa_required" || e.code === "admin_2fa_setup_required") return say(`<a href="/admin" target="_top">Super admin</a> me 2FA dobara verify karo, phir reload karo.`);
+    say(`Creator API nahi chala: ${esc(e.message)}`);
+  }
+}
 async function login() {
+  if (CREATOR) return creatorLogin();
   $("tokenLink").href = tokenLink();
   if (!state.token) return showLogin(true);
   try {
@@ -118,15 +208,15 @@ async function login() {
 }
 function showLogin(on) {
   $("login").classList.toggle("hidden", !on);
-  $("who").innerHTML = on ? `Login nahi hai` : `Logged in as <b>Myself</b> (@${esc(state.login)}) <button id="logout">Logout</button>`;
-  if (!on)
+  $("who").innerHTML = on ? `Login nahi hai` : CREATOR ? `Logged in as <b>Myself</b> (${esc(state.login)})` : `Logged in as <b>Myself</b> (@${esc(state.login)}) <button id="logout">Logout</button>`;
+  if (!on && !CREATOR)
     $("logout").onclick = () => {
       store.set("token", null);
       location.reload();
     };
   refreshChecks();
 }
-$("tokenSave").onclick = () => {
+if (!CREATOR) $("tokenSave").onclick = () => {
   const t = $("tokenInput").value.trim();
   if (!t) return;
   state.token = t;
@@ -293,6 +383,15 @@ $("url").addEventListener("input", () => {
 $("rights").onchange = () => (renderHeader(), refreshChecks());
 
 async function loadChannels() {
+  if (CREATOR) {
+    const { channels } = await capi("/v1/admin/spectrum/channels");
+    const saved = store.get("channel");
+    $("channel").innerHTML = channels.length
+      ? channels.map((c) => `<option value="${esc(c.channel_id)}" ${c.channel_id === saved ? "selected" : ""}>${esc(c.title)}${c.can_upload ? "" : " (reconnect: sirf render)"}</option>`).join("")
+      : `<option value="">Koi YouTube channel connected nahi</option>`;
+    $("channel").onchange = () => store.set("channel", $("channel").value);
+    return;
+  }
   let list = ["DIGITAL_IMMORTALS"];
   try {
     const yml = await (await fetch(`https://raw.githubusercontent.com/${OWNER}/${REPO}/main/.github/workflows/repurpose.yml`)).text();
@@ -864,7 +963,8 @@ function checks() {
   const longTag = state.tags.find((t) => t.length > 60);
   const own = seg("owner");
   return [
-    [state.login ? "ok" : "bad", state.login ? `Login: @${state.login}` : "Login karo (Overview page pe token)"],
+    [state.login ? "ok" : "bad", state.login ? `Login: ${CREATOR ? "" : "@"}${state.login}` : CREATOR ? "Login + super admin 2FA chahiye (Overview dekho)" : "Login karo (Overview page pe token)"],
+    ...(CREATOR && state.login && !$("channel").value ? [["bad", "Step 5: YouTube channel connect karo (Connections)"]] : []),
     [state.source ? "ok" : "bad", state.source ? "URL check ho gaya" : "Step 1 me URL check karo"],
     [$("rights").checked ? "ok" : "bad", $("rights").checked ? "Rights confirm kiye" : "Step 1 me rights wala box tick karo"],
     [title.length > 100 || /[<>]/.test(title) ? "bad" : "ok", title ? (/[<>]/.test(title) ? "Title me < ya > nahi chalega" : `Title ${title.length}/100${title.length > 60 ? " (60 ke andar best)" : ""}`) : "Title: AI banayega"],
@@ -910,7 +1010,7 @@ function refreshPublish() {
   state.lastWhen = w;
   $("privacyNote").textContent = w === "now" ? "" : "Schedule wali video publish time tak Private rehti hai, phir apne aap Public.";
   const priv = seg("privacy");
-  $("warn").textContent = `Dhyan do: request (title, description, tags aur images) is repo ki public spectrum-uploads branch pe save hoti hai.${priv !== "public" ? " Unlisted/Private video ka link wahan nahi likha jaata, par details dikh sakti hain." : ""}`;
+  $("warn").textContent = CREATOR ? "Request, images aur video Creator server pe private rehte hain. Render GitHub Actions pe free hota hai, upload is channel ke Creator login se." : `Dhyan do: request (title, description, tags aur images) is repo ki public spectrum-uploads branch pe save hoti hai.${priv !== "public" ? " Unlisted/Private video ka link wahan nahi likha jaata, par details dikh sakti hain." : ""}`;
   $("go").textContent = !upload ? "Sirf video banao (render)" : w === "now" ? "Render and publish now" : w === "schedule" ? "Render and schedule" : "Add to auto queue";
   const pv = state.images.thumbnail?.url || state.source?.thumb;
   if (pv) $("pvThumb").src = pv;
@@ -941,46 +1041,49 @@ $("go").onclick = async () => {
       schedule = `${$("atDate").value} ${$("atTime").value}`;
     }
     msg.textContent = "Images + request save ho rahe hain…";
-    await ensureBranch();
-    for (const kind of ["poster", "thumbnail"]) {
-      const im = state.images[kind];
-      if (im) await putFile(`requests/${id}/${kind}.${im.ext}`, b64(await im.file.arrayBuffer()), `studio ${id}: ${kind}`);
+    if (CREATOR) await creatorSubmit(upload, when, msg);
+    else {
+      await ensureBranch();
+      for (const kind of ["poster", "thumbnail"]) {
+        const im = state.images[kind];
+        if (im) await putFile(`requests/${id}/${kind}.${im.ext}`, b64(await im.file.arrayBuffer()), `studio ${id}: ${kind}`);
+      }
+      const title = $("title").value.trim();
+      const desc = $("description").value.trim();
+      const want = seg("want");
+      const req = {
+        url: state.source.url,
+        ratio: seg("ratio"),
+        ...(title ? { title } : {}),
+        ...(desc ? { description: desc } : {}),
+        ...(state.tags.length ? { tags: state.tags } : {}),
+        ...lookRequest(),
+        captions: captionsOn(),
+        privacy: seg("privacy"),
+        autoContrast: state.autoContrast,
+        aiDisclosure: aiOn(),
+        owner: seg("owner"),
+        want,
+        by: state.login,
+        queue: { channel: $("channel").value, inputs: { url: state.source.url, upload: String(upload), schedule, ratio: seg("ratio") } },
+      };
+      await putFile(`requests/${id}/request.json`, b64text(JSON.stringify(req, null, 2) + "\n"), `studio ${id}: request`);
+      const since = new Date(Date.now() - 60_000).toISOString();
+      const channel = $("channel").value;
+      // While the channel has any live run, only save: that run's last step starts the oldest saved request,
+      // so requests go one by one in order and never hit GitHub's one-waiting-run limit.
+      const queued = await channelBusy(channel);
+      if (!queued)
+        await gh(`/repos/${OWNER}/${REPO}/actions/workflows/repurpose.yml/dispatches`, {
+          method: "POST",
+          body: JSON.stringify({ ref: "main", inputs: { ...req.queue.inputs, channel, studio: id } }),
+        });
+      addJob({ id, since, upload, channel, title: title || state.source.title || state.source.videoId, at: Date.now() });
+      resetForNext();
+      msg.className = "msg ok";
+      msg.innerHTML = `${queued ? "Line me lag gaya: is channel ka pichla video khatam hote hi apne aap shuru hoga." : "Shuru ho gaya."} Ab agla video daal sakte ho. <button class="btn-ghost" data-go="1">+ Agla video</button>`;
+      track(id, since, upload);
     }
-    const title = $("title").value.trim();
-    const desc = $("description").value.trim();
-    const want = seg("want");
-    const req = {
-      url: state.source.url,
-      ratio: seg("ratio"),
-      ...(title ? { title } : {}),
-      ...(desc ? { description: desc } : {}),
-      ...(state.tags.length ? { tags: state.tags } : {}),
-      ...lookRequest(),
-      captions: captionsOn(),
-      privacy: seg("privacy"),
-      autoContrast: state.autoContrast,
-      aiDisclosure: aiOn(),
-      owner: seg("owner"),
-      want,
-      by: state.login,
-      queue: { channel: $("channel").value, inputs: { url: state.source.url, upload: String(upload), schedule, ratio: seg("ratio") } },
-    };
-    await putFile(`requests/${id}/request.json`, b64text(JSON.stringify(req, null, 2) + "\n"), `studio ${id}: request`);
-    const since = new Date(Date.now() - 60_000).toISOString();
-    const channel = $("channel").value;
-    // While the channel has any live run, only save: that run's last step starts the oldest saved request,
-    // so requests go one by one in order and never hit GitHub's one-waiting-run limit.
-    const queued = await channelBusy(channel);
-    if (!queued)
-      await gh(`/repos/${OWNER}/${REPO}/actions/workflows/repurpose.yml/dispatches`, {
-        method: "POST",
-        body: JSON.stringify({ ref: "main", inputs: { ...req.queue.inputs, channel, studio: id } }),
-      });
-    addJob({ id, since, upload, channel, title: title || state.source.title || state.source.videoId, at: Date.now() });
-    resetForNext();
-    msg.className = "msg ok";
-    msg.innerHTML = `${queued ? "Line me lag gaya: is channel ka pichla video khatam hote hi apne aap shuru hoga." : "Shuru ho gaya."} Ab agla video daal sakte ho. <button class="btn-ghost" data-go="1">+ Agla video</button>`;
-    track(id, since, upload);
   } catch (e) {
     msg.className = "msg bad";
     msg.textContent = `Ruk gaya: ${e.message}`;
@@ -988,6 +1091,41 @@ $("go").onclick = async () => {
   state.busy = false;
   refreshChecks();
 };
+
+async function creatorSubmit(upload, when, msg) {
+  const title = $("title").value.trim();
+  const desc = $("description").value.trim();
+  const sel = $("channel").selectedOptions[0];
+  const req = {
+    url: state.source.url,
+    channel_id: $("channel").value,
+    upload,
+    when: upload ? when : "now",
+    ...(upload && when === "schedule" ? { publish_at: new Date(Date.parse(`${$("atDate").value}T${$("atTime").value}:00+05:30`)).toISOString() } : {}),
+    ratio: seg("ratio"),
+    ...(title ? { title } : {}),
+    ...(desc ? { description: desc } : {}),
+    ...(state.tags.length ? { tags: state.tags } : {}),
+    ...lookRequest(),
+    captions: captionsOn(),
+    privacy: seg("privacy"),
+    autoContrast: state.autoContrast,
+    aiDisclosure: aiOn(),
+  };
+  const form = new FormData();
+  form.set("request", JSON.stringify(req));
+  for (const kind of ["poster", "thumbnail"]) {
+    const im = state.images[kind];
+    if (im) form.set(kind, im.file, `${kind}.${im.ext}`);
+  }
+  const row = await capi("/v1/admin/spectrum/requests", { method: "POST", body: form });
+  const since = row.created_at || new Date().toISOString();
+  addJob({ id: row.id, since, upload, status: "queued", channel: sel?.textContent || req.channel_id, title: title || state.source.title || state.source.videoId, at: Date.now() });
+  resetForNext();
+  msg.className = "msg ok";
+  msg.innerHTML = `Line me lag gaya: is channel pe ek-ek karke render hoga. Ab agla video daal sakte ho. <button class="btn-ghost" data-go="1">+ Agla video</button>`;
+  track(row.id, since, upload);
+}
 
 async function channelBusy(channel) {
   const runs = await gh(`/repos/${OWNER}/${REPO}/actions/workflows/repurpose.yml/runs?per_page=50`);
@@ -1051,7 +1189,24 @@ $("queue").addEventListener("click", (e) => {
   if (j && j.id !== live.id) track(j.id, j.since, j.upload);
 });
 /** Light status poll for every unfinished request in the list (the watched one is polled in detail by track). */
+const PAGE_STATUS = { queued: "queued", dispatched: "queued", rendering: "running", uploading: "running", done: "done", deferred: "deferred", failed: "failed", cancelled: "failed" };
+function creatorPct(v) {
+  if (v.status === "uploading") return Math.round(overall("upload", v.progress?.phase === "upload" ? v.progress.pct ?? 0 : 0, v.upload));
+  const p = cleanProgress(v.progress);
+  return Math.round(overall(p?.phase === "done" ? "live" : p?.phase ?? "setup", p?.pct ?? 0, v.upload));
+}
 async function pollQueue() {
+  if (CREATOR) {
+    if (!state.token) return;
+    try {
+      const { requests } = await capi("/v1/admin/spectrum/requests?limit=20");
+      saveJobs(
+        requests.map((v) => ({ id: v.id, since: v.created_at, upload: v.upload, channel: v.channel, title: v.title, at: Date.parse(v.created_at) || Date.now(), status: PAGE_STATUS[v.status] || "queued", ...(PAGE_STATUS[v.status] === "running" ? { pct: creatorPct(v) } : {}) })),
+      );
+      renderQueue();
+    } catch {}
+    return;
+  }
   if (!state.token) return;
   for (const j of loadJobs().filter((x) => !["done", "failed", "deferred"].includes(x.status))) {
     if (j.id === live.id) continue;
@@ -1079,13 +1234,17 @@ function finalStages(res, upload) {
   const st = runningStages("render", "");
   st.render = ["done", "Video ban gayi"];
   if (!upload) {
-    st.live = ["done", `${safeLink(res.run, "Artifacts → spectrum-renders")} (video, poster, thumbnail, details)`];
+    st.live = CREATOR
+      ? ["done", `<button class="btn-ghost" data-dl="video">Video download</button> <button class="btn-ghost" data-dl="thumbnail">Thumbnail</button>`]
+      : ["done", `${safeLink(res.run, "Artifacts → spectrum-renders")} (video, poster, thumbnail, details)`];
     return st;
   }
   const ist = (iso) => `${new Date(iso).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" })} IST`;
   const onYt = j.onYoutube || j.youtubeUrl;
   if (res.status === "deferred") {
-    const again = `YouTube quota khatam: ${esc(j.deferredUntil || "")} (UTC) ke baad ${runA} me Re-run karo`;
+    const again = CREATOR
+      ? `YouTube quota khatam: ${esc(j.deferredUntil ? ist(j.deferredUntil) : "kal")} ke baad apne aap upload hoga`
+      : `YouTube quota khatam: ${esc(j.deferredUntil || "")} (UTC) ke baad ${runA} me Re-run karo`;
     st.upload = onYt ? ["done", "Upload ho gaya"] : ["fail", again];
     st.thumbnail = onYt ? ["fail", again] : ["", "Upload ke baad"];
     return st;
@@ -1196,7 +1355,94 @@ function runningStages(phase, html) {
   return st;
 }
 
+$("timeline").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-dl]");
+  if (!b || !CREATOR || !live.id) return;
+  try {
+    const blob = await (await capiRaw(`/v1/admin/spectrum/requests/${live.id}/${b.dataset.dl}`)).blob();
+    const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: `song-to-short-${live.id}.${b.dataset.dl === "video" ? "mp4" : "jpg"}` });
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+  } catch (err) {
+    $("trackMsg").textContent = `Download nahi hua: ${err.message}`;
+  }
+});
+$("runLink").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-act]");
+  if (!b || !CREATOR || !live.id) return;
+  b.disabled = true;
+  try {
+    const v = await capi(`/v1/admin/spectrum/requests/${live.id}/${b.dataset.act}`, { method: "POST" });
+    await pollQueue();
+    track(v.id, v.created_at, v.upload);
+  } catch (err) {
+    $("trackMsg").textContent = `${b.textContent} nahi hua: ${err.message}`;
+    b.disabled = false;
+  }
+});
+function creatorLinks(v) {
+  const acts = [];
+  if (["queued", "deferred"].includes(v.status)) acts.push(`<button class="btn-ghost" data-act="cancel">Cancel</button>`);
+  if (["failed", "cancelled", "deferred"].includes(v.status)) acts.push(`<button class="btn-ghost" data-act="retry">${v.status === "deferred" ? "Abhi try karo" : "Retry"}</button>`);
+  $("runLink").innerHTML = [v.run ? `Workflow: ${safeLink(v.run, "run ka live log")}` : "", ...acts].filter(Boolean).join(" · ");
+}
+/** Creator: one GET per tick; the request row carries status, live progress and the final result. */
+async function trackCreator(id, since, upload) {
+  const gen = ++live.gen;
+  live.id = id;
+  live.phase = "";
+  $("timeline").dataset.live = "1";
+  timeline({}, upload);
+  $("progress").classList.add("hidden");
+  $("runLink").textContent = "";
+  renderQueue();
+  live.since = Date.parse(since) || Date.now();
+  clearInterval(live.timer);
+  live.timer = setInterval(tickElapsed, 1000);
+  for (;;) {
+    if (gen !== live.gen) return;
+    try {
+      const v = await capi(`/v1/admin/spectrum/requests/${id}`);
+      if (gen !== live.gen) return;
+      upload = v.upload;
+      creatorLinks(v);
+      live.since = Date.parse(v.started_at || v.created_at) || live.since;
+      const page = PAGE_STATUS[v.status] || "queued";
+      if (["done", "failed", "deferred"].includes(page)) {
+        updateJob(id, { status: page });
+        const st = finalStages(v.result, upload);
+        timeline(st, upload);
+        const failed = Object.values(st).some(([c]) => c === "fail");
+        showProgress("live", 100, v.status === "cancelled" ? "Cancel hua" : failed ? "Ruk gaya: neeche dekho" : upload ? "Ho gaya" : "Video ban gayi", upload, failed ? "fail" : "done");
+        break;
+      }
+      updateJob(id, { status: page, ...(page === "running" ? { pct: creatorPct(v) } : {}) });
+      if (page === "queued") {
+        timeline(runningStages("queue", v.status === "queued" ? "Is channel ka pichla video khatam hone ka wait" : "GitHub runner milne ka wait"), upload);
+        showProgress("queue", 50, "Line me", upload);
+      } else if (v.status === "uploading") {
+        const pct = v.progress?.phase === "upload" ? v.progress.pct : undefined;
+        timeline(runningStages("upload", pct !== undefined ? `${pct}% upload hua` : "Creator server se YouTube pe upload"), upload);
+        showProgress("upload", pct ?? 0, `YouTube upload${pct !== undefined ? ` ${pct}%` : ""}`, upload);
+      } else {
+        const p = cleanProgress(v.progress);
+        const phase = !p ? "setup" : p.phase === "done" ? "render" : p.phase;
+        timeline(runningStages(phase, p ? progressDetail(p) : "Runner tayyar ho raha hai"), upload);
+        showProgress(phase, p?.pct ?? 0, `${PHASES.find(([k]) => k === phase)[1]}${p?.pct !== undefined ? ` ${p.pct}%` : ""}`, upload);
+      }
+      $("trackMsg").textContent = "";
+    } catch (e) {
+      if (gen === live.gen) $("trackMsg").textContent = `Status check: ${e.message} (dobara try karega)`;
+    }
+    await sleep(document.hidden ? 15_000 : 3_000);
+  }
+  if (gen !== live.gen) return;
+  clearInterval(live.timer);
+  tickElapsed();
+}
+
 async function track(id, since, upload) {
+  if (CREATOR) return trackCreator(id, since, upload);
   const gen = ++live.gen;
   live.id = id;
   live.phase = "";
@@ -1277,7 +1523,7 @@ async function track(id, since, upload) {
 }
 
 // ---------- boot ----------
-loadChannels();
+if (!CREATOR) loadChannels();
 sourceTexts();
 updatePrompts();
 renderTags();
@@ -1292,7 +1538,7 @@ if (last) {
   store.set("last", null);
 }
 renderQueue();
-const watch = state.token && loadJobs().find((j) => !["done", "failed", "deferred"].includes(j.status));
+const watch = !CREATOR && state.token && loadJobs().find((j) => !["done", "failed", "deferred"].includes(j.status));
 if (watch) {
   go(5);
   track(watch.id, watch.since, watch.upload);

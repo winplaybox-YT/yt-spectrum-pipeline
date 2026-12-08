@@ -2,6 +2,7 @@ import type { Config } from "./config.js";
 import type { Logger } from "./logger.js";
 import { fetchWithTimeout, jsonOrThrow } from "./lib/http.js";
 import { DEITIES, deityQueries, findDeity } from "./deities.js";
+import { creatorComplete, creatorRequest } from "./lib/creator.js";
 import { geminiGenerate } from "./lib/gemini.js";
 import { PermanentError } from "./lib/retry.js";
 import type { AspectRatio, GeneratedMetadata, SourceMetadata } from "./types.js";
@@ -21,6 +22,8 @@ const SCHEMA = {
   },
   required: ["title", "description", "tags", "thumbnailHeadline", "visualDirection", "subject", "imageQueries"],
 } as const;
+
+const JSON_REPLY = `Reply with one JSON object with keys: ${Object.keys(SCHEMA.properties).join(", ")}.`;
 
 export function buildPrompt(src: SourceMetadata, ratio: AspectRatio, cfg: Pick<Config, "CHANNEL_NAME" | "CHANNEL_CONTEXT" | "CONTENT_LANGUAGE" | "CTA_TEXT" | "CTA_LINKS">): string {
   const format = ratio === "9:16" ? "YouTube Shorts (vertical, 9:16)" : "standard YouTube video (16:9)";
@@ -181,13 +184,24 @@ export class MetadataGenerator {
   async generate(src: SourceMetadata, ratio: AspectRatio): Promise<GeneratedMetadata> {
     const prompt = buildPrompt(src, ratio, this.cfg);
     let raw: Partial<GeneratedMetadata> = {};
-    try {
-      if (this.cfg.LLM_PROVIDER === "gemini") raw = await this.gemini(prompt);
-      else if (this.cfg.LLM_PROVIDER === "openai") raw = await this.openai(prompt);
-      else this.log.warn("LLM_PROVIDER=template: reusing source metadata without AI rewrite");
-    } catch (err) {
-      // The AI rewrite is optional: a free-tier quota (429) or outage must not stop the video.
-      this.log.warn({ err: String(err) }, "AI metadata unavailable; using the source metadata");
+    // Creator runs: the workspace's AI keys first (tried in their saved order), then this repo's Gemini key, then the source metadata.
+    if (creatorRequest() && this.cfg.LLM_PROVIDER !== "template") {
+      try {
+        raw = parseJsonLoose(await creatorComplete(JSON_REPLY, prompt));
+        this.log.info("metadata written with the Creator workspace's AI keys");
+      } catch (err) {
+        this.log.warn({ err: String(err) }, "Creator AI keys unavailable; trying the next option");
+      }
+    }
+    if (!Object.keys(raw).length) {
+      try {
+        if (this.cfg.LLM_PROVIDER === "gemini") raw = await this.gemini(prompt);
+        else if (this.cfg.LLM_PROVIDER === "openai") raw = await this.openai(prompt);
+        else this.log.warn("LLM_PROVIDER=template: reusing source metadata without AI rewrite");
+      } catch (err) {
+        // The AI rewrite is optional: a free-tier quota (429) or outage must not stop the video.
+        this.log.warn({ err: String(err) }, "AI metadata unavailable; using the source metadata");
+      }
     }
     return normalizeMetadata(withDeity(raw, src), src, ratio, this.cfg);
   }
@@ -220,7 +234,7 @@ export class MetadataGenerator {
         temperature: 0.8,
         response_format: { type: "json_object" },
         messages: [
-          { role: "system", content: `Reply with one JSON object with keys: ${Object.keys(SCHEMA.properties).join(", ")}.` },
+          { role: "system", content: JSON_REPLY },
           { role: "user", content: prompt },
         ],
       }),

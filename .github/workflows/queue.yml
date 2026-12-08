@@ -1,14 +1,16 @@
 name: studio-queue
-# No secrets: starts waiting Song to Short Studio requests (one run per channel at a time).
+# No secrets: starts waiting Song to Short Studio requests (one run per channel at a time), from the GitHub page
+# (spectrum-uploads branch) and from creator.winplaybox.in (claimed from the Creator API with this run's GitHub OIDC token).
 # repurpose.yml also does this when each run ends; this cron catches requests left over by a crashed run
 # or saved by the page just after a run's last step.
 on:
   schedule:
-    - cron: "*/15 * * * *"
+    - cron: "*/5 * * * *"
   workflow_dispatch:
 permissions:
   contents: read
   actions: write
+  id-token: write # GitHub OIDC login to the Creator API
 concurrency:
   group: studio-queue
   cancel-in-progress: false
@@ -23,3 +25,9 @@ jobs:
         with:
           script: |
             await require(`${process.env.GITHUB_WORKSPACE}/scripts/studio-queue.cjs`)({ github, context });
+      - name: Start queued Creator requests (creator.winplaybox.in)
+        if: always()
+        env:
+          CREATOR_API_URL: ${{ vars.CREATOR_API_URL || 'https://creator-api.winplaybox.in' }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/creator.cjs dispatch || echo "::warning::Creator queue not reachable"
