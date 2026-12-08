@@ -33,8 +33,10 @@ const CREATOR = document.body.dataset.backend === "creator";
 const CREATOR_APIS = ["https://creator-api.winplaybox.in", "http://localhost:8000", "http://127.0.0.1:8000"];
 /** Only known Creator API origins: the session token is sent there. */
 const CAPI = (() => {
+  const local = location.hostname === "localhost" || location.hostname === "127.0.0.1";
+  if (!local) return CREATOR_APIS[0];
   const want = new URLSearchParams(location.search).get("api");
-  return CREATOR_APIS.includes(want) ? want : CREATOR_APIS[location.hostname === "localhost" || location.hostname === "127.0.0.1" ? 1 : 0];
+  return CREATOR_APIS.includes(want) ? want : CREATOR_APIS[1];
 })();
 const creatorSession = () => {
   try {
@@ -1235,7 +1237,7 @@ function finalStages(res, upload) {
   st.render = ["done", "Video ban gayi"];
   if (!upload) {
     st.live = CREATOR
-      ? ["done", `<button class="btn-ghost" data-dl="video">Video download</button> <button class="btn-ghost" data-dl="thumbnail">Thumbnail</button>`]
+      ? ["done", `<button class="btn-ghost" data-dl="video">Video download</button> <button class="btn-ghost" data-dl="thumbnail">Thumbnail</button> <button class="btn-ghost" data-dl="details">Details (title, tags)</button>`]
       : ["done", `${safeLink(res.run, "Artifacts → spectrum-renders")} (video, poster, thumbnail, details)`];
     return st;
   }
@@ -1359,8 +1361,13 @@ $("timeline").addEventListener("click", async (e) => {
   const b = e.target.closest("[data-dl]");
   if (!b || !CREATOR || !live.id) return;
   try {
-    const blob = await (await capiRaw(`/v1/admin/spectrum/requests/${live.id}/${b.dataset.dl}`)).blob();
-    const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: `song-to-short-${live.id}.${b.dataset.dl === "video" ? "mp4" : "jpg"}` });
+    const kind = b.dataset.dl;
+    let blob;
+    if (kind === "details") {
+      const m = (await capi(`/v1/admin/spectrum/requests/${live.id}`)).result?.jobs?.[0]?.metadata || {};
+      blob = new Blob([`Title:\n${m.title || ""}\n\nDescription:\n${m.description || ""}\n\nTags:\n${(m.tags || []).join(", ")}\n`], { type: "text/plain;charset=utf-8" });
+    } else blob = await (await capiRaw(`/v1/admin/spectrum/requests/${live.id}/${kind}`)).blob();
+    const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: `song-to-short-${live.id}.${{ video: "mp4", thumbnail: "jpg", details: "txt" }[kind]}` });
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
   } catch (err) {
