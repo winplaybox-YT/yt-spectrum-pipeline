@@ -1,15 +1,7 @@
 {
-  "status": "failed",
-  "upload": true,
-  "run": "https://github.com/winplaybox-YT/yt-spectrum-pipeline/actions/runs/48012339757",
-  "updatedAt": "2026-12-08T07:44:05.052Z",
-  "jobs": [
-    {
-      "state": "failed",
-      "ratio": "9:16",
-      "title": "शिव चालीसा 🙏 | Shiv Chalisa | हर हर महादेव #shivchalisa #shiv #mahadev #bholenath #bhakti #bhajan",
-      "publishAt": "2026-12-10T02:00:00Z",
-      "error": "Gemini metadata (gemini-3.8-flash): HTTP 429 You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor your current usage, head to: https://ai.dev/rate-limit. \n* Quota exceeded fo"
-    }
-  ]
+  "status": "running",
+  "upload": false,
+  "run": "https://github.com/winplaybox-YT/yt-spectrum-pipeline/actions/runs/48025668897",
+  "updatedAt": "2026-12-08T09:04:38.547Z",
+  "jobs": []
 }
