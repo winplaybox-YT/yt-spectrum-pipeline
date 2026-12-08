@@ -109,7 +109,7 @@ const titleCase = (s: string) => s.replace(/(^|\s)(\p{Ll})/gu, (_, sp: string, c
 /** Search phrases for the song's subject, to reach 10+ tags when the source has few. */
 export function subjectTags(subject: string | undefined): string[] {
   const name = subject?.replace(/^(Lord|Maa|Shri) /i, "").trim().toLowerCase();
-  if (!name) return [];
+  if (!name || !findDeity(subject!)) return [];
   return [subject!.toLowerCase(), `${name} bhajan`, `${name} song`, `${name} aarti`, `${name} mantra`, `${name} status`, `jai ${name}`, "bhakti song", "devotional song", "hindi bhajan", "bhajan"];
 }
 

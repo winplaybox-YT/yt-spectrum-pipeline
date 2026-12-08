@@ -115,6 +115,10 @@ describe("SEO score", () => {
     expect(normalizeMetadata({ title: long, tags: ["shiv tandav stotram"] }, src, "16:9", cfg).title).toBe(long);
   });
 
+  it("adds no devotional tags for a non-deity subject", () => {
+    expect(normalizeMetadata({ subject: "Rainy night" }, { ...src, tags: [] }, "16:9", cfg).tags).not.toContain("bhajan");
+  });
+
   it("reaches 10 tags from the deity when the source has none", () => {
     const m = normalizeMetadata({ subject: "Lord Shiva" }, shiv, "9:16", cfg);
     expect(m.tags.length).toBeGreaterThanOrEqual(10);
