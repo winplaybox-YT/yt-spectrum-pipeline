@@ -1,15 +1,7 @@
 {
-  "status": "deferred",
+  "status": "running",
   "upload": true,
   "run": "https://github.com/winplaybox-YT/yt-spectrum-pipeline/actions/runs/48080737889",
-  "updatedAt": "2026-12-08T14:32:35.982Z",
-  "jobs": [
-    {
-      "state": "rendered",
-      "ratio": "9:16",
-      "title": "shani dashnam stotra पाठ से दूर होंगे सब कष्ट! #Shorts",
-      "publishAt": "2026-12-12T08:00:00Z",
-      "deferredUntil": "2026-12-09T08:05:00.000Z"
-    }
-  ]
+  "updatedAt": "2026-12-08T16:02:01.362Z",
+  "jobs": []
 }
