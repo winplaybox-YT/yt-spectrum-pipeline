@@ -30,8 +30,7 @@ function cleanInputs(q, id) {
 /** The request to start next for `channel`, or undefined while one of its runs is still waiting. */
 function pickNext(requests, runs, channel, now = Date.now()) {
   if (runs.some((r) => WAITING.includes(r.status) && r.display_title.startsWith(`repurpose ${channel} `))) return undefined;
-  // A run cancelled while waiting (a newer dispatch replaced it) gives its request back to the queue.
-  const started = (id) => runs.some((r) => r.display_title.endsWith(` studio:${id}`) && !(r.status === "completed" && r.conclusion === "cancelled"));
+  const started = (id) => runs.some((r) => r.display_title.endsWith(` studio:${id}`));
   return requests
     .filter((r) => r.channel === channel && !r.done && now - idTime(r.id) < MAX_AGE && !started(r.id))
     .sort((a, b) => idTime(a.id) - idTime(b.id))[0];

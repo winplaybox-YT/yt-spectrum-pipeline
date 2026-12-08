@@ -23,9 +23,9 @@ describe("studio queue", () => {
     expect(pickNext([req(c, "OTHER")], runs, "DIGITAL_IMMORTALS", t0 + 5000)).toBeUndefined();
   });
 
-  it("re-queues a request whose waiting run was cancelled, skips old and done ones", () => {
+  it("never restarts a request that already had a run (even a cancelled one), skips old and done ones", () => {
     const runs = [run(`repurpose DIGITAL_IMMORTALS studio:${a}`, "completed", "cancelled")];
-    expect(pickNext([req(a)], runs, "DIGITAL_IMMORTALS", t0 + 5000)?.id).toBe(a);
+    expect(pickNext([req(a)], runs, "DIGITAL_IMMORTALS", t0 + 5000)).toBeUndefined();
     expect(pickNext([req(a)], [], "DIGITAL_IMMORTALS", t0 + 8 * 86400_000)).toBeUndefined();
     expect(pickNext([{ ...req(a), done: true }], [], "DIGITAL_IMMORTALS", t0)).toBeUndefined();
     const failed = [run(`repurpose DIGITAL_IMMORTALS studio:${a}`, "completed", "failure")];
