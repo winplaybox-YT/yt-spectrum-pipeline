@@ -83,3 +83,13 @@ describe("deity keywords", () => {
     expect(findDeity("शनि चालीसा")?.en).toBe("Shani Dev");
   });
 });
+
+describe("deity compounds", () => {
+  it("matches maha/shri/jai compounds and skips the weekday Shanivar", async () => {
+    const { findDeity } = await import("../src/deities.js");
+    expect(findDeity("Mahalakshmi Aarti")?.en).toBe("Maa Lakshmi");
+    expect(findDeity("Shriganesh Vandana")?.en).toBe("Lord Ganesha");
+    expect(findDeity("Shanivar Special | Hanuman Chalisa")?.en).toBe("Lord Hanuman");
+    expect(findDeity("शनिवार स्पेशल")).toBeUndefined();
+  });
+});
