@@ -1,6 +1,7 @@
 import type { Config } from "./config.js";
 import type { Logger } from "./logger.js";
 import { fetchWithTimeout, jsonOrThrow } from "./lib/http.js";
+import { deityQueries, findDeity } from "./deities.js";
 import { geminiGenerate } from "./lib/gemini.js";
 import { PermanentError } from "./lib/retry.js";
 import type { AspectRatio, GeneratedMetadata, SourceMetadata } from "./types.js";
@@ -119,6 +120,20 @@ export function normalizeMetadata(raw: Partial<GeneratedMetadata>, src: SourceMe
   return { title, description, tags, thumbnailHeadline, visualDirection, subject, imageQueries };
 }
 
+/** Without an AI subject, detect the deity from the source title/tags so the free Commons poster still shows the right god. */
+export function withDeity(raw: Partial<GeneratedMetadata>, src: SourceMetadata): Partial<GeneratedMetadata> {
+  if (raw.subject?.trim()) return raw;
+  // Title first: a description often lists related songs about other deities.
+  const deity = findDeity(src.title) ?? findDeity(src.tags.join(" ")) ?? findDeity(src.description.slice(0, 500));
+  if (!deity) return raw;
+  return {
+    ...raw,
+    subject: deity.en,
+    imageQueries: raw.imageQueries?.length ? raw.imageQueries : deityQueries(deity),
+    visualDirection: raw.visualDirection?.trim() || `${deity.look}. Traditional Hindu devotional painting, divine golden aura, reverent and majestic, no text.`,
+  };
+}
+
 export class MetadataGenerator {
   constructor(
     private readonly cfg: Config,
@@ -128,10 +143,15 @@ export class MetadataGenerator {
   async generate(src: SourceMetadata, ratio: AspectRatio): Promise<GeneratedMetadata> {
     const prompt = buildPrompt(src, ratio, this.cfg);
     let raw: Partial<GeneratedMetadata> = {};
-    if (this.cfg.LLM_PROVIDER === "gemini") raw = await this.gemini(prompt);
-    else if (this.cfg.LLM_PROVIDER === "openai") raw = await this.openai(prompt);
-    else this.log.warn("LLM_PROVIDER=template: reusing source metadata without AI rewrite");
-    return normalizeMetadata(raw, src, ratio, this.cfg);
+    try {
+      if (this.cfg.LLM_PROVIDER === "gemini") raw = await this.gemini(prompt);
+      else if (this.cfg.LLM_PROVIDER === "openai") raw = await this.openai(prompt);
+      else this.log.warn("LLM_PROVIDER=template: reusing source metadata without AI rewrite");
+    } catch (err) {
+      // The AI rewrite is optional: a free-tier quota (429) or outage must not stop the video.
+      this.log.warn({ err: String(err) }, "AI metadata unavailable; using the source metadata");
+    }
+    return normalizeMetadata(withDeity(raw, src), src, ratio, this.cfg);
   }
 
   private async gemini(prompt: string): Promise<Partial<GeneratedMetadata>> {

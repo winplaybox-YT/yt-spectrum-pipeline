@@ -8,12 +8,13 @@ const REACH = { bars: [1.5, 0.05], dots: [1.5, 0.05], mirror: [1.5, 0.6], wave: 
 const eps = 1e-3;
 
 describe("overlay layout", () => {
-  it("docs/layout.js is the current build of src/remotion/layout.ts (npm run build:docs)", () => {
-    const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
-    const banner = /--banner:js="([^"]+)"/.exec(pkg.scripts["build:docs"])![1]!;
-    const out = buildSync({ entryPoints: ["src/remotion/layout.ts"], format: "esm", target: "es2020", write: false, banner: { js: banner }, logLevel: "silent" });
-    expect(fs.readFileSync("docs/layout.js", "utf8")).toBe(out.outputFiles[0]!.text);
-  });
+  for (const [entry, built] of [["src/remotion/layout.ts", "docs/layout.js"], ["src/deities.ts", "docs/deities.js"]] as const)
+    it(`${built} is the current build of ${entry} (npm run build:docs)`, () => {
+      const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+      const banner = /--banner:js="([^"]+)"/.exec(pkg.scripts["build:docs"])![1]!;
+      const out = buildSync({ entryPoints: [entry], format: "esm", target: "es2020", write: false, banner: { js: banner }, logLevel: "silent" });
+      expect(fs.readFileSync(built, "utf8")).toBe(out.outputFiles![0]!.text);
+    });
 
   for (const ratio of ["9:16", "16:9"] as LayoutRatio[])
     it(`keeps every ${ratio} combination inside the safe zone, captions clear of the spectrum`, () => {
