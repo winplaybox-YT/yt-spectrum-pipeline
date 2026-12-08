@@ -1,6 +1,7 @@
 // Song to Short Studio: a static GitHub Pages front end for the repurpose workflow (design: Claude "Song to Short Studio - Steps").
 // Uploads the optional poster/thumbnail + request.json to requests/<id>/ on the spectrum-uploads branch,
 // dispatches repurpose.yml with studio=<id>, then polls the run and requests/<id>/result.json.
+import { findDeity } from "./deities.js";
 import { overlayLayout, scrimStops, barCountFor, paletteFromPixels, scrimFor, SAFE, GOLD } from "./layout.js";
 
 const OWNER = "winplaybox-YT";
@@ -304,25 +305,9 @@ async function loadChannels() {
 }
 
 // ---------- step 2: prompts + uploads ----------
-const DEITIES = [
-  { re: /hanuman|bajrang|balaji|pavan ?putra|anjani|हनुमान|बजरंग|बालाजी/i, en: "Lord Hanuman", hi: "जय हनुमान", look: "Lord Hanuman with orange-red complexion, golden crown and gada (mace), muscular and serene, devotion in his eyes, saffron flag behind" },
-  { re: /shani|शनि/i, en: "Shani Dev", hi: "जय शनि देव", look: "Shani Dev, dark blue-black complexion, golden crown, holding a sword and bow, seated on a crow, calm powerful gaze, deep blue and gold palette" },
-  { re: /mahadev|shiv|bhole|shankar|neelkanth|महादेव|शिव|भोले|शंकर/i, en: "Lord Shiva", hi: "हर हर महादेव", look: "Lord Shiva in meditation on Mount Kailash, blue skin, crescent moon and Ganga in his matted hair, trishul and damru, cobra around the neck, snowy peaks" },
-  { re: /khatu|shyam baba|श्याम बाबा|खाटू/i, en: "Khatu Shyam Ji", hi: "जय श्री श्याम", look: "Khatu Shyam Baba with a richly decorated shringar, flower garlands, peacock feathers and a glowing golden crown, temple lamps" },
-  { re: /krishna|kanha|kanhaiya|govind|gopal|murli|radhe|radha|कृष्ण|कान्हा|राधे|गोविंद/i, en: "Lord Krishna", hi: "राधे राधे", look: "Lord Krishna playing the flute under a kadamba tree, blue skin, peacock feather crown, yellow pitambar, cows and Yamuna river at golden hour" },
-  { re: /\bram\b|raam|siya ?ram|raghu|राम|रघु/i, en: "Lord Rama", hi: "जय श्री राम", look: "Lord Rama with bow and arrow, blue-green complexion, golden crown, calm divine smile, saffron sky and Ayodhya temple behind" },
-  { re: /ganesh|ganpati|vinayak|gajanan|गणेश|गणपति/i, en: "Lord Ganesha", hi: "गणपति बप्पा मोरया", look: "Lord Ganesha seated on a lotus throne, elephant head, golden ornaments, modak in hand, mouse at his feet, marigold flowers" },
-  { re: /durga|ambe|sherawali|jagdamba|navratri|दुर्गा|अम्बे|शेरावाली/i, en: "Maa Durga", hi: "जय माता दी", look: "Maa Durga riding a lion, red saree, many arms holding divine weapons, golden crown, fierce yet compassionate, glowing red and gold" },
-  { re: /kali|काली/i, en: "Maa Kali", hi: "जय माँ काली", look: "Maa Kali, dark blue skin, fierce eyes, flowing black hair, sword in hand, dramatic red and black sky" },
-  { re: /lakshmi|laxmi|लक्ष्मी/i, en: "Maa Lakshmi", hi: "जय माँ लक्ष्मी", look: "Maa Lakshmi standing on a pink lotus, red saree, gold coins flowing from her hand, elephants on both sides, soft golden light" },
-  { re: /saraswati|सरस्वती/i, en: "Maa Saraswati", hi: "जय माँ सरस्वती", look: "Maa Saraswati in a white saree playing the veena on a white lotus, swan beside her, soft pastel light" },
-  { re: /sai|साईं/i, en: "Sai Baba", hi: "ॐ साईं राम", look: "Shirdi Sai Baba seated, white robe and head cloth, gentle blessing hand, warm diya light" },
-  { re: /vishnu|narayan|विष्णु|नारायण/i, en: "Lord Vishnu", hi: "ॐ नमो नारायण", look: "Lord Vishnu resting on Sheshnag in the cosmic ocean, four arms with conch, chakra, mace and lotus, Lakshmi at his feet" },
-  { re: /bhairav|भैरव/i, en: "Kaal Bhairav", hi: "जय काल भैरव", look: "Kaal Bhairav with a trident and a dog beside him, dark smoky temple, fiery glow" },
-];
 function subject() {
   const t = `${state.source?.title || ""} ${state.source?.author || ""}`;
-  return DEITIES.find((d) => d.re.test(t)) || { en: "a Hindu deity from the song", hi: "भक्ति", look: "the deity the song is about, in traditional iconography, divine golden aura" };
+  return findDeity(t) || { en: "a Hindu deity from the song", hi: "भक्ति", look: "the deity the song is about, in traditional iconography, divine golden aura" };
 }
 function ratio() {
   const r = seg("ratio");

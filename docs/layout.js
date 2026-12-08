@@ -1,4 +1,4 @@
-// Generated from src/remotion/layout.ts by npm run build:docs; do not edit.
+// Generated from src/ by npm run build:docs; do not edit.
 const SPECTRUM_STYLES = ["bars", "mirror", "dots", "wave", "circle"];
 const SPECTRUM_POSITIONS = ["bottom", "middle", "top"];
 const SIZES3 = ["s", "m", "l"];

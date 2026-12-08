@@ -43,3 +43,26 @@ describe("withCredit", () => {
     expect(Buffer.byteLength(out)).toBeLessThanOrEqual(LIMITS.description);
   });
 });
+
+describe("free fallback without AI", () => {
+  const shani = { ...src, title: "शनि चालीसा | Shani Chalisa", tags: ["bhajan"] };
+  it("detects the deity from the source for the Commons poster", async () => {
+    const { withDeity } = await import("../src/metadataGenerator.js");
+    const m = withDeity({}, shani);
+    expect(m.subject).toBe("Shani Dev");
+    expect(m.imageQueries?.[0]).toBe("Shani Dev painting");
+    expect(withDeity({ subject: "Lord Hanuman" }, shani).subject).toBe("Lord Hanuman");
+    expect(withDeity({}, { ...src, title: "Lofi beats" }).subject).toBeUndefined();
+  });
+  it("uses the source metadata when Gemini is out of quota", async () => {
+    const { MetadataGenerator } = await import("../src/metadataGenerator.js");
+    const { HttpError } = await import("../src/lib/retry.js");
+    const warn: unknown[] = [];
+    const gen = new MetadataGenerator({ LLM_PROVIDER: "gemini", GEMINI_API_KEY: "k", CTA_TEXT: "", CTA_LINKS: "" } as never, { warn: (...a: unknown[]) => warn.push(a), info() {} } as never);
+    (gen as unknown as { gemini: () => Promise<never> }).gemini = () => Promise.reject(new HttpError("quota", 429));
+    const m = await gen.generate(shani, "9:16");
+    expect(m.title).toMatch(/Shani Chalisa.*#Shorts/);
+    expect(m.subject).toBe("Shani Dev");
+    expect(warn).toHaveLength(1);
+  });
+});
