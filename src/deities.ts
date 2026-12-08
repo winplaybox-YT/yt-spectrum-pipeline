@@ -6,9 +6,9 @@ export interface Deity {
   look: string;
 }
 
-/** Latin words match from a word start, after an optional maha/shri/jai ("Mahalakshmi"), so "Roshani" is not Shani; Shanivar is the weekday, not Shani Dev. */
+/** Latin words match from a word start, after an optional "maha" ("Mahalakshmi"), so "Roshani" is not Shani; Shanivar is the weekday, not Shani Dev. */
 function kw(latin: string[], devanagari: string[]): RegExp {
-  return new RegExp([...latin.map((w) => `\\b(?:maha|shri|sri|jai)?${w}`), ...devanagari].join("|"), "i");
+  return new RegExp([...latin.map((w) => `\\b(?:maha)?${w}`), ...devanagari].join("|"), "i");
 }
 
 export const DEITIES: Deity[] = [
@@ -29,7 +29,9 @@ export const DEITIES: Deity[] = [
 ];
 
 export function findDeity(text: string): Deity | undefined {
-  return DEITIES.find((d) => d.re.test(text));
+  // Split camel-case hashtags ("#HappyMahashivratri") so each word starts at a word boundary.
+  const words = text.replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2");
+  return DEITIES.find((d) => d.re.test(words));
 }
 
 /** Wikimedia Commons searches for a traditional depiction, most specific first. */

@@ -1,6 +1,6 @@
 // Generated from src/ by npm run build:docs; do not edit.
 function kw(latin, devanagari) {
-  return new RegExp([...latin.map((w) => `\\b(?:maha|shri|sri|jai)?${w}`), ...devanagari].join("|"), "i");
+  return new RegExp([...latin.map((w) => `\\b(?:maha)?${w}`), ...devanagari].join("|"), "i");
 }
 const DEITIES = [
   { re: kw(["hanuman", "bajrang", "balaji", "pavan ?putra", "anjani"], ["\u0939\u0928\u0941\u092E\u093E\u0928", "\u092C\u091C\u0930\u0902\u0917", "\u092C\u093E\u0932\u093E\u091C\u0940"]), en: "Lord Hanuman", hi: "\u091C\u092F \u0939\u0928\u0941\u092E\u093E\u0928", look: "Lord Hanuman with orange-red complexion, golden crown and gada (mace), muscular and serene, devotion in his eyes, saffron flag behind" },
@@ -19,7 +19,8 @@ const DEITIES = [
   { re: kw(["bhairav"], ["\u092D\u0948\u0930\u0935"]), en: "Kaal Bhairav", hi: "\u091C\u092F \u0915\u093E\u0932 \u092D\u0948\u0930\u0935", look: "Kaal Bhairav with a trident and a dog beside him, dark smoky temple, fiery glow" }
 ];
 function findDeity(text) {
-  return DEITIES.find((d) => d.re.test(text));
+  const words = text.replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2");
+  return DEITIES.find((d) => d.re.test(words));
 }
 function deityQueries(d) {
   const name = d.en.replace(/^(Lord|Maa) /, "");
