@@ -119,6 +119,11 @@ describe("SEO score", () => {
     expect(normalizeMetadata({ subject: "Rainy night" }, { ...src, tags: [] }, "16:9", cfg).tags).not.toContain("bhajan");
   });
 
+  it("tops up tags for every canonical deity subject", async () => {
+    const { DEITIES } = await import("../src/deities.js");
+    for (const d of DEITIES) expect(normalizeMetadata({ subject: d.en }, { ...src, tags: [] }, "16:9", cfg).tags.length).toBeGreaterThanOrEqual(10);
+  });
+
   it("reaches 10 tags from the deity when the source has none", () => {
     const m = normalizeMetadata({ subject: "Lord Shiva" }, shiv, "9:16", cfg);
     expect(m.tags.length).toBeGreaterThanOrEqual(10);

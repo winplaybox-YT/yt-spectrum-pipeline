@@ -1,7 +1,7 @@
 import type { Config } from "./config.js";
 import type { Logger } from "./logger.js";
 import { fetchWithTimeout, jsonOrThrow } from "./lib/http.js";
-import { deityQueries, findDeity } from "./deities.js";
+import { DEITIES, deityQueries, findDeity } from "./deities.js";
 import { geminiGenerate } from "./lib/gemini.js";
 import { PermanentError } from "./lib/retry.js";
 import type { AspectRatio, GeneratedMetadata, SourceMetadata } from "./types.js";
@@ -109,7 +109,7 @@ const titleCase = (s: string) => s.replace(/(^|\s)(\p{Ll})/gu, (_, sp: string, c
 /** Search phrases for the song's subject, to reach 10+ tags when the source has few. */
 export function subjectTags(subject: string | undefined): string[] {
   const name = subject?.replace(/^(Lord|Maa|Shri) /i, "").trim().toLowerCase();
-  if (!name || !findDeity(subject!)) return [];
+  if (!name || !(DEITIES.some((d) => d.en === subject) || findDeity(subject!))) return [];
   return [subject!.toLowerCase(), `${name} bhajan`, `${name} song`, `${name} aarti`, `${name} mantra`, `${name} status`, `jai ${name}`, "bhakti song", "devotional song", "hindi bhajan", "bhajan"];
 }
 
