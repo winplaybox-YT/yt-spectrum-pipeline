@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { LIMITS, normalizeHeadline, normalizeMetadata, normalizeTags, parseJsonLoose } from "../src/metadataGenerator.js";
+import { LIMITS, normalizeHeadline, normalizeMetadata, normalizeTags, parseJsonLoose, parseMetadata } from "../src/metadataGenerator.js";
 
 const src = { videoId: "dQw4w9WgXcQ", url: "https://youtu.be/dQw4w9WgXcQ", title: "Source", description: "", tags: [] };
 const cfg = { CTA_TEXT: "Subscribe", CTA_LINKS: "" };
@@ -129,5 +129,13 @@ describe("SEO score", () => {
     expect(m.tags.length).toBeGreaterThanOrEqual(10);
     expect(m.tags).toContain("shiva bhajan");
     expect(m.title).toContain("| Lord Shiva #Shorts");
+  });
+});
+
+describe("AI reply types", () => {
+  it("drops wrongly typed fields instead of failing", () => {
+    const raw = parseMetadata('{"title":"T","tags":{"a":1},"imageQueries":["x",2],"subject":5}');
+    expect(raw).toEqual({ title: "T", imageQueries: ["x"] });
+    expect(() => normalizeMetadata(raw, src, "16:9", cfg)).not.toThrow();
   });
 });

@@ -2,6 +2,7 @@ import type { Config } from "./config.js";
 import type { Logger } from "./logger.js";
 import { fetchWithTimeout, jsonOrThrow } from "./lib/http.js";
 import { DEITIES, deityQueries, findDeity } from "./deities.js";
+import { creatorComplete, creatorRequest } from "./lib/creator.js";
 import { geminiGenerate } from "./lib/gemini.js";
 import { PermanentError } from "./lib/retry.js";
 import type { AspectRatio, GeneratedMetadata, SourceMetadata } from "./types.js";
@@ -21,6 +22,8 @@ const SCHEMA = {
   },
   required: ["title", "description", "tags", "thumbnailHeadline", "visualDirection", "subject", "imageQueries"],
 } as const;
+
+const JSON_REPLY = `Reply with one JSON object with keys: ${Object.keys(SCHEMA.properties).join(", ")}.`;
 
 export function buildPrompt(src: SourceMetadata, ratio: AspectRatio, cfg: Pick<Config, "CHANNEL_NAME" | "CHANNEL_CONTEXT" | "CONTENT_LANGUAGE" | "CTA_TEXT" | "CTA_LINKS">): string {
   const format = ratio === "9:16" ? "YouTube Shorts (vertical, 9:16)" : "standard YouTube video (16:9)";
@@ -181,13 +184,24 @@ export class MetadataGenerator {
   async generate(src: SourceMetadata, ratio: AspectRatio): Promise<GeneratedMetadata> {
     const prompt = buildPrompt(src, ratio, this.cfg);
     let raw: Partial<GeneratedMetadata> = {};
-    try {
-      if (this.cfg.LLM_PROVIDER === "gemini") raw = await this.gemini(prompt);
-      else if (this.cfg.LLM_PROVIDER === "openai") raw = await this.openai(prompt);
-      else this.log.warn("LLM_PROVIDER=template: reusing source metadata without AI rewrite");
-    } catch (err) {
-      // The AI rewrite is optional: a free-tier quota (429) or outage must not stop the video.
-      this.log.warn({ err: String(err) }, "AI metadata unavailable; using the source metadata");
+    // Creator runs: the workspace's AI keys first (tried in their saved order), then this repo's Gemini key, then the source metadata.
+    if (creatorRequest() && this.cfg.LLM_PROVIDER !== "template") {
+      try {
+        raw = parseMetadata(await creatorComplete(JSON_REPLY, prompt));
+        this.log.info("metadata written with the Creator workspace's AI keys");
+      } catch (err) {
+        this.log.warn({ err: String(err) }, "Creator AI keys unavailable; trying the next option");
+      }
+    }
+    if (!Object.keys(raw).length) {
+      try {
+        if (this.cfg.LLM_PROVIDER === "gemini") raw = await this.gemini(prompt);
+        else if (this.cfg.LLM_PROVIDER === "openai") raw = await this.openai(prompt);
+        else this.log.warn("LLM_PROVIDER=template: reusing source metadata without AI rewrite");
+      } catch (err) {
+        // The AI rewrite is optional: a free-tier quota (429) or outage must not stop the video.
+        this.log.warn({ err: String(err) }, "AI metadata unavailable; using the source metadata");
+      }
     }
     return normalizeMetadata(withDeity(raw, src), src, ratio, this.cfg);
   }
@@ -207,7 +221,7 @@ export class MetadataGenerator {
       onFallback: (from, to, err) => this.log.warn({ from, to, err: String(err) }, "Gemini text model unavailable; trying another"),
     });
     const text = body.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
-    return parseJsonLoose(text);
+    return parseMetadata(text);
   }
 
   private async openai(prompt: string): Promise<Partial<GeneratedMetadata>> {
@@ -220,14 +234,14 @@ export class MetadataGenerator {
         temperature: 0.8,
         response_format: { type: "json_object" },
         messages: [
-          { role: "system", content: `Reply with one JSON object with keys: ${Object.keys(SCHEMA.properties).join(", ")}.` },
+          { role: "system", content: JSON_REPLY },
           { role: "user", content: prompt },
         ],
       }),
       timeoutMs: 120_000,
     });
     const body = await jsonOrThrow<{ choices?: Array<{ message?: { content?: string } }> }>(res, "OpenAI metadata");
-    return parseJsonLoose(body.choices?.[0]?.message?.content ?? "");
+    return parseMetadata(body.choices?.[0]?.message?.content ?? "");
   }
 }
 
@@ -235,4 +249,16 @@ export function parseJsonLoose(text: string): Partial<GeneratedMetadata> {
   const m = /\{[\s\S]*\}/.exec(text);
   if (!m) throw new Error(`LLM returned no JSON: ${text.slice(0, 200)}`);
   return JSON.parse(m[0]) as Partial<GeneratedMetadata>;
+}
+
+export const parseMetadata = (text: string) => pickTyped(parseJsonLoose(text));
+
+/** Keep only well-typed fields of an AI reply, so a wrong type falls back instead of failing the render. */
+function pickTyped(v: unknown): Partial<GeneratedMetadata> {
+  if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("LLM returned JSON that is not an object");
+  const o = v as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const k of ["title", "description", "thumbnailHeadline", "visualDirection", "subject"]) if (typeof o[k] === "string") out[k] = o[k];
+  for (const k of ["tags", "imageQueries"]) if (Array.isArray(o[k])) out[k] = (o[k] as unknown[]).filter((x): x is string => typeof x === "string");
+  return out as Partial<GeneratedMetadata>;
 }

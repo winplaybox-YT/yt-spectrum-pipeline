@@ -82,7 +82,7 @@ on:
         default: ""
         type: string
       studio:
-        description: "Song to Short Studio request id (set by the docs/ page): requests/<id>/ on the spectrum-uploads branch"
+        description: "Song to Short Studio request id: <id> = requests/<id>/ on the spectrum-uploads branch (docs/ page); creator-<uuid> = a creator.winplaybox.in request (render only, the video goes back to Creator)"
         required: false
         default: ""
         type: string
@@ -91,9 +91,10 @@ permissions:
   contents: write # push job records to the spectrum-state branch
   issues: write
   actions: write # start the next queued Studio request
+  id-token: write # GitHub OIDC login to the Creator API (creator runs)
 
 concurrency:
-  group: repurpose-${{ inputs.channel }}
+  group: repurpose-${{ startsWith(inputs.studio, 'creator-') && inputs.studio || inputs.channel }}
   cancel-in-progress: false
 
 jobs:
@@ -118,6 +119,7 @@ jobs:
       YT_TOKEN_JSON: ${{ secrets[format('YT_TOKEN_{0}', inputs.channel)] }}
       YT_CLIENT_SECRET_JSON: ${{ secrets[format('YT_TOKEN_{0}_CLIENT', inputs.channel)] || secrets.YT_CLIENT_SECRET_JSON }}
       KEEP_ARTIFACTS: ${{ inputs.upload && 'false' || 'true' }}
+      CREATOR_API_URL: ${{ vars.CREATOR_API_URL || 'https://creator-api.winplaybox.in' }}
     steps:
       - name: Tell the request issue
         if: inputs.request != ''
@@ -145,7 +147,7 @@ jobs:
             exit 1
           fi
       - name: Tell the studio page
-        if: inputs.studio != ''
+        if: inputs.studio != '' && !startsWith(inputs.studio, 'creator-')
         uses: actions/github-script@v7
         env:
           STUDIO: ${{ inputs.studio }}
@@ -154,7 +156,7 @@ jobs:
           script: |
             await require(`${process.env.GITHUB_WORKSPACE}/scripts/studio-result.cjs`)({ github, context, id: process.env.STUDIO, status: "running", upload: process.env.IN_UPLOAD === "true" });
       - name: Load studio request
-        if: inputs.studio != ''
+        if: inputs.studio != '' && !startsWith(inputs.studio, 'creator-')
         env:
           STUDIO: ${{ inputs.studio }}
         run: |
@@ -166,6 +168,13 @@ jobs:
           mkdir -p "$RUNNER_TEMP/studio"
           cp -r "$src/requests/$STUDIO" "$RUNNER_TEMP/studio/$STUDIO"
           ls -la "$RUNNER_TEMP/studio/$STUDIO"
+          echo "STUDIO_DIR=$RUNNER_TEMP/studio/$STUDIO" >> "$GITHUB_ENV"
+      - name: Load Creator request
+        if: startsWith(inputs.studio, 'creator-')
+        env:
+          STUDIO: ${{ inputs.studio }}
+        run: |
+          node scripts/creator.cjs fetch "${STUDIO#creator-}" "$RUNNER_TEMP/studio/$STUDIO"
           echo "STUDIO_DIR=$RUNNER_TEMP/studio/$STUDIO" >> "$GITHUB_ENV"
       - uses: actions/setup-node@v4
         with: { node-version: "20", cache: "npm" }
@@ -213,8 +222,14 @@ jobs:
           IN_STUDIO: ${{ inputs.studio }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
-          # Studio runs: live phase/percent for the page (requests/<id>/progress.json), pushed in the background.
-          if [ -n "$IN_STUDIO" ]; then
+          # Creator runs: live progress to the Creator API; metadata AI uses the Creator workspace's keys first.
+          if [[ $IN_STUDIO == creator-* ]]; then
+            export PROGRESS_FILE="$RUNNER_TEMP/progress.json" CREATOR_REQUEST="${IN_STUDIO#creator-}"
+            node scripts/creator.cjs progress "$CREATOR_REQUEST" "$PROGRESS_FILE" &
+            pusher=$!
+            trap 'kill -TERM "$pusher" 2>/dev/null; wait "$pusher" 2>/dev/null || true' EXIT
+          # Studio page runs: live phase/percent for the page (requests/<id>/progress.json), pushed in the background.
+          elif [ -n "$IN_STUDIO" ]; then
             export PROGRESS_FILE="$RUNNER_TEMP/progress.json"
             node scripts/studio-progress.cjs "$IN_STUDIO" "$PROGRESS_FILE" &
             pusher=$!
@@ -241,7 +256,7 @@ jobs:
           REPO_URL: https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git
         run: scripts/job-state.sh save "$IN_CHANNEL" "$DATA_DIR"
       - name: Upload renders
-        if: always() && !inputs.upload
+        if: always() && !inputs.upload && !startsWith(inputs.studio, 'creator-')
         uses: actions/upload-artifact@v4
         with:
           name: spectrum-renders
@@ -289,7 +304,7 @@ jobs:
             await github.rest.issues.createComment({ ...context.repo, issue_number, body: lines.join("\n") });
             if (ok && !deferred.length) await github.rest.issues.update({ ...context.repo, issue_number, state: "closed" });
       - name: Report to the studio page
-        if: always() && inputs.studio != ''
+        if: always() && inputs.studio != '' && !startsWith(inputs.studio, 'creator-')
         uses: actions/github-script@v7
         env:
           STUDIO: ${{ inputs.studio }}
@@ -306,6 +321,17 @@ jobs:
             const deferred = upload && jobs.some((j) => j.deferredUntil && !["scheduled", "published"].includes(j.state));
             const status = process.env.OUTCOME !== "success" ? "failed" : deferred ? "deferred" : "done";
             await require(`${process.env.GITHUB_WORKSPACE}/scripts/studio-result.cjs`)({ github, context, id: process.env.STUDIO, status, jobs, upload });
+      - name: Report to Creator
+        if: always() && startsWith(inputs.studio, 'creator-')
+        env:
+          STUDIO: ${{ inputs.studio }}
+          OUTCOME: ${{ job.status }}
+        run: node scripts/creator.cjs result "${STUDIO#creator-}" "$OUTCOME"
+      - name: Start the next queued Creator request
+        if: always() && startsWith(inputs.studio, 'creator-')
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/creator.cjs dispatch || echo "::warning::Creator queue not reachable; the studio-queue cron retries"
       - name: Start the next queued studio request
         if: always() && hashFiles('scripts/studio-queue.cjs') != ''
         uses: actions/github-script@v7
