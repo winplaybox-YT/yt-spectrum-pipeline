@@ -73,3 +73,13 @@ describe("deity priority", () => {
     expect(withDeity({}, { ...src, title: "Om Namah Shivaya", description: "Also listen: Hanuman Chalisa" }).subject).toBe("Lord Shiva");
   });
 });
+
+describe("deity keywords", () => {
+  it("matches whole-word starts, not names that contain a keyword", async () => {
+    const { findDeity } = await import("../src/deities.js");
+    expect(findDeity("Roshani - Lofi Song")).toBeUndefined();
+    expect(findDeity("Shanidev Aarti")?.en).toBe("Shani Dev");
+    expect(findDeity("Mahashivratri special")?.en).toBe("Lord Shiva");
+    expect(findDeity("शनि चालीसा")?.en).toBe("Shani Dev");
+  });
+});
