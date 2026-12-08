@@ -1,0 +1,27 @@
+{
+  "url": "https://www.youtube.com/shorts/tTGoKEYjjgc",
+  "ratio": "auto",
+  "spectrumStyle": "mirror",
+  "spectrumPosition": "bottom",
+  "spectrumSize": "l",
+  "spectrumDensity": "medium",
+  "captionStyle": "karaoke",
+  "captionSize": "m",
+  "captionPlacement": "below",
+  "captions": true,
+  "privacy": "public",
+  "autoContrast": true,
+  "aiDisclosure": false,
+  "owner": "myself",
+  "want": "lyrics",
+  "by": "Winplaybox",
+  "queue": {
+    "channel": "DIGITAL_IMMORTALS",
+    "inputs": {
+      "url": "https://www.youtube.com/shorts/tTGoKEYjjgc",
+      "upload": "true",
+      "schedule": "2026-12-12 13:30",
+      "ratio": "auto"
+    }
+  }
+}
