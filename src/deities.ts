@@ -29,9 +29,7 @@ export const DEITIES: Deity[] = [
 ];
 
 export function findDeity(text: string): Deity | undefined {
-  // Split camel-case hashtags ("#HappyMahashivratri") so each word starts at a word boundary.
-  const words = text.replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2");
-  return DEITIES.find((d) => d.re.test(words));
+  return DEITIES.find((d) => d.re.test(text));
 }
 
 /** Wikimedia Commons searches for a traditional depiction, most specific first. */

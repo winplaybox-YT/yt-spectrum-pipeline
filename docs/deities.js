@@ -19,8 +19,7 @@ const DEITIES = [
   { re: kw(["bhairav"], ["\u092D\u0948\u0930\u0935"]), en: "Kaal Bhairav", hi: "\u091C\u092F \u0915\u093E\u0932 \u092D\u0948\u0930\u0935", look: "Kaal Bhairav with a trident and a dog beside him, dark smoky temple, fiery glow" }
 ];
 function findDeity(text) {
-  const words = text.replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2");
-  return DEITIES.find((d) => d.re.test(words));
+  return DEITIES.find((d) => d.re.test(text));
 }
 function deityQueries(d) {
   const name = d.en.replace(/^(Lord|Maa) /, "");
