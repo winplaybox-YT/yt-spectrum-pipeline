@@ -187,7 +187,7 @@ export class MetadataGenerator {
     // Creator runs: the workspace's AI keys first (tried in their saved order), then this repo's Gemini key, then the source metadata.
     if (creatorRequest() && this.cfg.LLM_PROVIDER !== "template") {
       try {
-        raw = parseJsonLoose(await creatorComplete(JSON_REPLY, prompt));
+        raw = parseMetadata(await creatorComplete(JSON_REPLY, prompt));
         this.log.info("metadata written with the Creator workspace's AI keys");
       } catch (err) {
         this.log.warn({ err: String(err) }, "Creator AI keys unavailable; trying the next option");
@@ -221,7 +221,7 @@ export class MetadataGenerator {
       onFallback: (from, to, err) => this.log.warn({ from, to, err: String(err) }, "Gemini text model unavailable; trying another"),
     });
     const text = body.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
-    return parseJsonLoose(text);
+    return parseMetadata(text);
   }
 
   private async openai(prompt: string): Promise<Partial<GeneratedMetadata>> {
@@ -241,7 +241,7 @@ export class MetadataGenerator {
       timeoutMs: 120_000,
     });
     const body = await jsonOrThrow<{ choices?: Array<{ message?: { content?: string } }> }>(res, "OpenAI metadata");
-    return parseJsonLoose(body.choices?.[0]?.message?.content ?? "");
+    return parseMetadata(body.choices?.[0]?.message?.content ?? "");
   }
 }
 
@@ -249,4 +249,16 @@ export function parseJsonLoose(text: string): Partial<GeneratedMetadata> {
   const m = /\{[\s\S]*\}/.exec(text);
   if (!m) throw new Error(`LLM returned no JSON: ${text.slice(0, 200)}`);
   return JSON.parse(m[0]) as Partial<GeneratedMetadata>;
+}
+
+export const parseMetadata = (text: string) => pickTyped(parseJsonLoose(text));
+
+/** Keep only well-typed fields of an AI reply, so a wrong type falls back instead of failing the render. */
+function pickTyped(v: unknown): Partial<GeneratedMetadata> {
+  if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("LLM returned JSON that is not an object");
+  const o = v as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const k of ["title", "description", "thumbnailHeadline", "visualDirection", "subject"]) if (typeof o[k] === "string") out[k] = o[k];
+  for (const k of ["tags", "imageQueries"]) if (Array.isArray(o[k])) out[k] = (o[k] as unknown[]).filter((x): x is string => typeof x === "string");
+  return out as Partial<GeneratedMetadata>;
 }
