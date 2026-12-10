@@ -1,0 +1,18 @@
+{
+  "assets": {},
+  "attempts": [],
+  "options": {
+    "upload": true
+  },
+  "id": "893e1c3ce0248caf",
+  "idempotencyKey": "893e1c3ce0248caf490e708e55560eff445734c1160346d5135540d392998484",
+  "sourceUrl": "https://www.youtube.com/shorts/wyehzmkievs",
+  "ratio": "9:16",
+  "publishAt": "2026-12-14T13:00:00Z",
+  "state": "scheduled",
+  "youtubeVideoId": "_GF4-IAKeWQ",
+  "youtubeUrl": "https://youtu.be/_GF4-IAKeWQ",
+  "thumbnailSet": true,
+  "createdAt": "2026-12-10T19:40:26.284Z",
+  "updatedAt": "2026-12-10T19:53:55.798Z"
+}
