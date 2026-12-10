@@ -318,7 +318,7 @@ jobs:
             const ids = fs.existsSync(process.env.RUN_JOBS_FILE) ? JSON.parse(fs.readFileSync(process.env.RUN_JOBS_FILE, "utf8")) : [];
             const jobs = ids.map((id) => path.join(dir, `${id}.json`)).filter((f) => fs.existsSync(f)).map((f) => JSON.parse(fs.readFileSync(f, "utf8")));
             const upload = process.env.IN_UPLOAD === "true";
-            const deferred = upload && jobs.some((j) => j.deferredUntil && !["scheduled", "published"].includes(j.state));
+            const deferred = upload && jobs.some((j) => ["QUEUED_YT_LIMIT", "QUEUED_THUMBNAIL_ONLY", "QUEUED_YT_UPDATE"].includes(j.state) || (j.deferredUntil && !["scheduled", "published", "updated"].includes(j.state)));
             const status = process.env.OUTCOME !== "success" ? "failed" : deferred ? "deferred" : "done";
             await require(`${process.env.GITHUB_WORKSPACE}/scripts/studio-result.cjs`)({ github, context, id: process.env.STUDIO, status, jobs, upload });
       - name: Report to Creator

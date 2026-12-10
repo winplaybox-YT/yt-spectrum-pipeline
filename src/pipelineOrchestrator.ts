@@ -4,20 +4,21 @@ import type { Config } from "./config.js";
 import { logger as rootLogger, type Logger } from "./logger.js";
 import { ensureDir, fileOk } from "./lib/fsx.js";
 import { PermanentError, sleep, withRetry } from "./lib/retry.js";
+import { fetchWithTimeout } from "./lib/http.js";
 import { nextSlot, parseInterval, toUtcIso } from "./lib/time.js";
 import { ImageGenerator } from "./imageGenerator.js";
-import { LIMITS, MetadataGenerator, clampBytes, normalizeTags } from "./metadataGenerator.js";
+import { LIMITS, MetadataGenerator, clampBytes, normalizeTags, slugifyKeyword } from "./metadataGenerator.js";
 import { fitUserPoster, fitUserThumbnail, measureContrast, posterPalette } from "./studio.js";
 import { barCountFor } from "./remotion/layout.js";
 import { reportProgress } from "./progress.js";
 
 import { CaptionGenerator } from "./captions.js";
 import { OvdClient } from "./ovdClient.js";
-import { probeDurationSeconds, renderVideo } from "./remotion/renderVideo.js";
+import { probeDurationSeconds, renderThumbnail, renderVideo } from "./remotion/renderVideo.js";
 import { JobStore, idempotencyKey, type JobOptions, type StoredJob } from "./jobStore.js";
-import { QuotaDeferredError, YouTubePublisher } from "./youtubePublisher.js";
+import { QuotaDeferredError, YouTubePublisher, nextRecoveryCheck } from "./youtubePublisher.js";
 import { YouTubeSource, isShort, parseYouTubeUrl, videoUrl, type IncludeFilter } from "./youtubeSource.js";
-import type { AspectRatio, CaptionSegment, GeneratedMetadata, JobState, RatioOption, StudioOptions } from "./types.js";
+import type { AspectRatio, CaptionSegment, GeneratedMetadata, InspectedYouTubeVideo, JobState, RatioOption, SourceMetadata, StudioOptions } from "./types.js";
 
 /** Appends the artwork credit, shortening the description (not the credit) to fit YouTube's byte limit. */
 export const withCredit = (description: string, credit: string) =>
@@ -62,8 +63,17 @@ export interface EnqueueRequest {
   studio?: StudioInput;
 }
 
-const NEXT: Partial<Record<JobState, JobState>> = { pending: "audio_ready", audio_ready: "assets_generated", assets_generated: "rendered", rendered: "uploaded" };
-const DONE: JobState[] = ["scheduled", "published"];
+const NEXT: Partial<Record<JobState, JobState>> = {
+  pending: "audio_ready",
+  audio_ready: "assets_generated",
+  assets_generated: "rendered",
+  rendered: "uploaded",
+  QUEUED_YT_LIMIT: "uploaded",
+  QUEUED_THUMBNAIL_ONLY: "scheduled",
+  QUEUED_YT_UPDATE: "updated",
+};
+const QUEUED_YT_STATES: JobState[] = ["QUEUED_YT_LIMIT", "QUEUED_THUMBNAIL_ONLY", "QUEUED_YT_UPDATE"];
+const DONE: JobState[] = ["scheduled", "published", "updated"];
 
 export class PipelineOrchestrator {
   readonly store: JobStore;
@@ -91,8 +101,204 @@ export class PipelineOrchestrator {
     return this.publisher;
   }
 
+  /** Inspect an existing YouTube video using 1 quota unit (videos.list). */
+  async inspectYouTubeVideo(urlOrId: string): Promise<InspectedYouTubeVideo> {
+    const ref = parseYouTubeUrl(urlOrId);
+    if (ref.kind !== "video") throw new PermanentError("Please provide a single YouTube video or Shorts URL");
+    if (this.publisher || this.cfg.YT_REFRESH_TOKEN || this.cfg.YT_TOKEN_JSON) {
+      return this.yt().inspectVideo(ref.videoId);
+    }
+    if (YouTubeSource.available(this.cfg)) {
+      return new YouTubeSource(this.cfg).inspectVideo(ref.videoId);
+    }
+    throw new PermanentError("Set YOUTUBE_API_KEY or YouTube OAuth credentials to inspect videos");
+  }
+
+  /** Generate 100/100 SEO Title, Description, Tags & Thumbnail headline for an existing video + new announcement. */
+  async reoptimizeVideo(input: {
+    url: string;
+    announcement: string;
+    ratio?: RatioOption;
+    current?: Partial<InspectedYouTubeVideo>;
+  }): Promise<{ video: InspectedYouTubeVideo; suggested: GeneratedMetadata }> {
+    const ref = parseYouTubeUrl(input.url);
+    if (ref.kind !== "video") throw new PermanentError("Please provide a single YouTube video or Shorts URL");
+    let video: InspectedYouTubeVideo;
+    if (input.current?.title) {
+      video = {
+        videoId: ref.videoId,
+        url: videoUrl(ref.videoId, ref.shortUrl),
+        exists: true,
+        title: input.current.title,
+        description: input.current.description ?? "",
+        tags: input.current.tags ?? [],
+        channelTitle: input.current.channelTitle,
+        categoryId: input.current.categoryId,
+        privacyStatus: input.current.privacyStatus,
+        publishAt: input.current.publishAt,
+        isShort: input.current.isShort ?? ref.shortUrl,
+        thumbnailUrl: input.current.thumbnailUrl,
+      };
+    } else {
+      video = await this.inspectYouTubeVideo(input.url);
+      if (!video.exists) throw new PermanentError(`YouTube video ${ref.videoId} not found or inaccessible`);
+    }
+    const ratio: AspectRatio = input.ratio && input.ratio !== "auto" ? input.ratio : video.isShort || ref.shortUrl ? "9:16" : "16:9";
+    const src: SourceMetadata = {
+      videoId: video.videoId,
+      url: video.url,
+      title: video.title,
+      description: video.description,
+      tags: video.tags,
+      channelTitle: video.channelTitle,
+      durationSec: video.durationSec,
+      isShort: video.isShort,
+      thumbnailUrl: video.thumbnailUrl,
+    };
+    const suggested = await this.meta.reoptimize(src, input.announcement, ratio);
+    return { video, suggested };
+  }
+
+  /**
+   * Queue an existing YouTube video for metadata/thumbnail update (videos.update + thumbnails.set).
+   * Never renders or re-uploads the video file.
+   */
+  async prepareUpdate(input: {
+    url: string;
+    ratio?: AspectRatio;
+    title: string;
+    description: string;
+    tags: string[];
+    categoryId?: string;
+    announcement?: string;
+    thumbnailFile?: string;
+    thumbnailBuffer?: Buffer;
+    posterFile?: string;
+    posterBuffer?: Buffer;
+    generateThumbnail?: boolean;
+    thumbnailHeadline?: string;
+    visualDirection?: string;
+    thumbnailBaseUrl?: string;
+    studio?: StudioOptions;
+  }): Promise<StoredJob> {
+    const ref = parseYouTubeUrl(input.url);
+    if (ref.kind !== "video") throw new PermanentError("Update mode requires a single YouTube video or Shorts URL");
+    const ratio: AspectRatio = input.ratio ?? (ref.shortUrl ? "9:16" : "16:9");
+    const options: JobOptions = { upload: true, mode: "update", ...(input.studio ? { studio: input.studio } : {}) };
+    let { job } = this.store.createOrGet({ videoId: ref.videoId, sourceUrl: videoUrl(ref.videoId, ref.shortUrl), ratio, options, kind: "update" });
+    const dir = this.workDir(job);
+    const thumbnailPath = path.join(dir, "thumbnail.jpg");
+    let hasThumb = false;
+    if (input.thumbnailFile || input.thumbnailBuffer) {
+      await fitUserThumbnail(input.thumbnailBuffer ?? input.thumbnailFile!, ratio, thumbnailPath);
+      hasThumb = true;
+    } else if (input.posterFile || input.posterBuffer) {
+      const posterPath = path.join(dir, "poster.jpg");
+      await fitUserPoster(input.posterBuffer ?? input.posterFile!, ratio, posterPath);
+      if (input.thumbnailHeadline?.trim()) {
+        await renderThumbnail({ jobId: job.id, ratio, imagePath: posterPath, headline: input.thumbnailHeadline.trim(), outPath: thumbnailPath, log: this.log });
+      } else {
+        await fitUserThumbnail(posterPath, ratio, thumbnailPath);
+      }
+      hasThumb = true;
+    } else if (input.generateThumbnail) {
+      await this.buildUpdateThumbnail(job.id, dir, ratio, {
+        title: input.title,
+        description: input.description,
+        tags: input.tags,
+        thumbnailHeadline: input.thumbnailHeadline || "नया अपडेट",
+        visualDirection: input.visualDirection || `High-contrast YouTube thumbnail background for "${input.title}", expressive focal subject, dark negative space, no text.`,
+      }, input.thumbnailBaseUrl, thumbnailPath);
+      hasThumb = true;
+    }
+    const cleanTags = normalizeTags(input.tags);
+    const cleanTitle = input.title.trim().slice(0, LIMITS.title);
+    const cleanDesc = clampBytes(input.description, LIMITS.description);
+    job = this.store.setState(job.id, "QUEUED_YT_UPDATE", {
+      options,
+      youtubeVideoId: ref.videoId,
+      youtubeUrl: `https://youtu.be/${ref.videoId}`,
+      thumbnailSet: false,
+      deferredUntil: undefined,
+      lastError: undefined,
+      failedStage: undefined,
+      metadata: {
+        title: cleanTitle,
+        description: cleanDesc,
+        tags: cleanTags,
+        thumbnailHeadline: input.thumbnailHeadline ?? "",
+        visualDirection: input.visualDirection ?? "",
+      },
+      update: {
+        videoId: ref.videoId,
+        title: cleanTitle,
+        description: cleanDesc,
+        tags: cleanTags,
+        categoryId: input.categoryId,
+        announcement: input.announcement,
+        metadataUpdated: false,
+        generateThumbnail: input.generateThumbnail,
+        thumbnailHeadline: input.thumbnailHeadline,
+        visualDirection: input.visualDirection,
+        thumbnailBaseUrl: input.thumbnailBaseUrl,
+      },
+      assets: { ...(hasThumb ? { thumbnailPath } : {}) },
+    });
+    return job;
+  }
+
+  private async buildUpdateThumbnail(
+    jobId: string,
+    dir: string,
+    ratio: AspectRatio,
+    meta: GeneratedMetadata,
+    baseUrl: string | undefined,
+    outPath: string,
+  ): Promise<void> {
+    const posterPath = path.join(dir, "poster.jpg");
+    const thumbBasePath = path.join(dir, "thumbnail-base.jpg");
+    if (baseUrl) {
+      try {
+        const res = await fetchWithTimeout(baseUrl, { timeoutMs: 30_000 });
+        if (res.ok) {
+          const buf = Buffer.from(await res.arrayBuffer());
+          await fitUserPoster(buf, ratio, posterPath);
+          await fitUserThumbnail(buf, ratio, thumbBasePath);
+          await renderThumbnail({ jobId, ratio, imagePath: thumbBasePath, headline: meta.thumbnailHeadline, outPath, log: this.log });
+          return;
+        }
+      } catch (err) {
+        this.log.warn({ err: String(err), baseUrl }, "could not download existing thumbnail base; generating new artwork");
+      }
+    }
+    if (!fileOk(posterPath)) {
+      await this.images.poster(meta, ratio, `${jobId}-upd`, posterPath);
+    }
+    await this.images.thumbnail(meta, ratio, `${jobId}-upd`, posterPath, thumbBasePath, outPath, jobId);
+  }
+
   /** Expand URLs (channels -> all uploads, Shorts included) into idempotent jobs with spaced publish times. */
   async enqueue(req: EnqueueRequest): Promise<StoredJob[]> {
+    if (req.studio?.options.mode === "update" && req.urls[0]) {
+      const st = req.studio.options;
+      const ratio: AspectRatio = req.ratio && req.ratio !== "auto" ? req.ratio : "9:16";
+      const job = await this.prepareUpdate({
+        url: req.urls[0],
+        ratio,
+        title: st.title ?? req.title ?? "",
+        description: st.description ?? "",
+        tags: st.tags ?? [],
+        categoryId: st.categoryId,
+        announcement: st.announcement,
+        thumbnailFile: req.studio.thumbnailFile,
+        posterFile: req.studio.posterFile,
+        generateThumbnail: st.generateThumbnail,
+        thumbnailHeadline: st.thumbnailHeadline,
+        thumbnailBaseUrl: st.thumbnailBaseUrl,
+        studio: { ...st, appliedAt: new Date().toISOString() },
+      });
+      return [job];
+    }
     const tz = req.timezone ?? this.cfg.DEFAULT_TIMEZONE;
     const items: Array<{ videoId: string; url: string; isShort?: boolean }> = [];
     for (const u of req.urls) {
@@ -171,15 +377,29 @@ export class PipelineOrchestrator {
   retry(id: string): StoredJob {
     const job = this.store.get(id);
     if (!job) throw new Error(`Job ${id} not found`);
+    if (QUEUED_YT_STATES.includes(job.state)) {
+      return this.store.update(id, { deferredUntil: undefined, lastError: undefined });
+    }
     if (job.state !== "failed") return job;
-    const back: Record<string, JobState> = { pending: "pending", audio_ready: "pending", assets_generated: "audio_ready", rendered: "assets_generated", uploaded: "rendered", scheduled: "uploaded", published: "uploaded" };
+    const back: Record<string, JobState> = {
+      pending: "pending",
+      audio_ready: "pending",
+      assets_generated: "audio_ready",
+      rendered: "assets_generated",
+      QUEUED_YT_LIMIT: "rendered",
+      QUEUED_THUMBNAIL_ONLY: "uploaded",
+      QUEUED_YT_UPDATE: "QUEUED_YT_UPDATE",
+      uploaded: "rendered",
+      scheduled: "uploaded",
+      published: "uploaded",
+    };
     return this.store.setState(id, back[job.failedStage ?? "pending"] ?? "pending", { failedStage: undefined, lastError: undefined, deferredUntil: undefined });
   }
 
   runnable(job: StoredJob, now = Date.now()): boolean {
     if (job.state === "failed" || DONE.includes(job.state)) return false;
     if (job.deferredUntil && Date.parse(job.deferredUntil) > now) return false;
-    if (job.state === "rendered" && !job.options.upload) return false;
+    if ((job.state === "rendered" || job.state === "QUEUED_YT_LIMIT") && !job.options.upload) return false;
     return !this.running.has(job.id);
   }
 
@@ -194,9 +414,48 @@ export class PipelineOrchestrator {
     return results;
   }
 
+  /**
+   * Background recovery for QUEUED_YT_LIMIT / QUEUED_THUMBNAIL_ONLY jobs:
+   * runs a cheap 1-unit channels.list health check before attempting uploads/thumbnails.
+   */
+  async recoverQueuedUploads(now = Date.now(), force = false): Promise<{ checked: boolean; healthy: boolean; processed: StoredJob[]; nextCheckAt?: string }> {
+    const queued = this.store
+      .list()
+      .filter((j) => QUEUED_YT_STATES.includes(j.state) && j.options.upload !== false && !this.running.has(j.id))
+      .filter((j) => force || !j.deferredUntil || Date.parse(j.deferredUntil) <= now || !j.lastError?.includes("MAX_UPLOADS_PER_DAY"));
+    if (!queued.length) return { checked: false, healthy: true, processed: [] };
+
+    const health = await this.yt().checkApiHealth();
+    if (!health.ok) {
+      const nextCheckAt = health.retryAt ?? nextRecoveryCheck(now, this.cfg.YT_RECOVERY_INTERVAL_MS);
+      this.log.warn({ queued: queued.length, reason: health.reason, nextCheckAt }, "YouTube API still limited; keeping rendered jobs queued");
+      for (const j of queued) this.store.update(j.id, { deferredUntil: nextCheckAt, lastError: health.reason });
+      return { checked: true, healthy: false, processed: [], nextCheckAt };
+    }
+
+    this.log.info({ queued: queued.length }, "YouTube API health check passed; resuming queued jobs");
+    const processed: StoredJob[] = [];
+    for (const j of queued) {
+      this.store.update(j.id, { deferredUntil: undefined });
+      const res = await this.runJob(j.id);
+      processed.push(res);
+      if (QUEUED_YT_STATES.includes(res.state)) {
+        this.log.warn({ jobId: res.id, state: res.state, nextCheckAt: res.deferredUntil }, "YouTube API limited mid-recovery; pausing remaining queued jobs");
+        break;
+      }
+    }
+    return { checked: true, healthy: true, processed };
+  }
+
   /** Long-running worker loop (server / `worker` command). */
   async loop(signal?: AbortSignal, everyMs = 60_000): Promise<void> {
+    let lastRecoveryAt = 0;
     while (!signal?.aborted) {
+      const now = Date.now();
+      if (now - lastRecoveryAt >= this.cfg.YT_RECOVERY_INTERVAL_MS) {
+        lastRecoveryAt = now;
+        await this.recoverQueuedUploads(now).catch((err) => this.log.error({ err: String(err) }, "queued upload recovery failed"));
+      }
       await this.drain().catch((err) => this.log.error({ err: String(err) }, "drain failed"));
       await sleep(everyMs);
     }
@@ -221,8 +480,15 @@ export class PipelineOrchestrator {
           log.info({ from: stage, to: job.state }, "stage complete");
         } catch (err) {
           if (err instanceof QuotaDeferredError) {
-            log.warn({ retryAt: err.retryAt, reason: err.message }, "upload deferred");
-            return this.store.update(id, { deferredUntil: err.retryAt, lastError: err.message });
+            const cur = this.store.get(id) ?? job;
+            const queuedState: JobState =
+              stage === "QUEUED_YT_UPDATE" && !cur.update?.metadataUpdated
+                ? "QUEUED_YT_UPDATE"
+                : stage === "uploaded" || stage === "QUEUED_THUMBNAIL_ONLY" || (stage === "QUEUED_YT_UPDATE" && cur.update?.metadataUpdated)
+                  ? "QUEUED_THUMBNAIL_ONLY"
+                  : "QUEUED_YT_LIMIT";
+            log.warn({ stage, queuedState, retryAt: err.retryAt, reason: err.message }, "YouTube API limited; job queued safely for auto-recovery");
+            return this.store.setState(id, queuedState, { deferredUntil: err.retryAt, lastError: err.message });
           }
           const message = err instanceof Error ? err.message : String(err);
           log.error({ stage, err: message }, "job failed");
@@ -282,14 +548,20 @@ export class PipelineOrchestrator {
         if (!job.source || !fileOk(job.assets.audioPath)) return this.store.setState(job.id, "pending");
         const source = job.source;
         const studio = job.options.studio;
-        let metadata = applyStudioMetadata(job.metadata ?? (await this.meta.generate(source, job.ratio)), studio);
-        job = this.store.update(job.id, { metadata });
         const captionsPath = path.join(dir, "captions.json");
-        if (this.cfg.CAPTIONS && studio?.captions !== false && job.assets.audioPath && !fileOk(captionsPath, 2)) {
-          reportProgress("captions", undefined, "Whisper word timing");
-          const segments = await this.captions.generate(job.assets.audioPath, captionsPath, source);
-          if (segments) job = this.store.update(job.id, { assets: { ...job.assets, captionsPath } });
+        let segments: CaptionSegment[] | undefined;
+        if (this.cfg.CAPTIONS && studio?.captions !== false && job.assets.audioPath) {
+          if (fileOk(captionsPath, 2)) {
+            segments = JSON.parse(fs.readFileSync(captionsPath, "utf8")) as CaptionSegment[];
+          } else {
+            reportProgress("captions", undefined, "Whisper word timing");
+            segments = (await this.captions.generate(job.assets.audioPath, captionsPath, source)) ?? undefined;
+            if (segments) job = this.store.update(job.id, { assets: { ...job.assets, captionsPath } });
+          }
         }
+        const transcript = segments?.map((s) => s.text).join(" ").trim() || undefined;
+        let metadata = applyStudioMetadata(job.metadata ?? (await this.meta.generate(source, job.ratio, transcript)), studio);
+        job = this.store.update(job.id, { metadata });
         reportProgress("artwork");
         const posterPath = path.join(dir, "poster.jpg");
         const thumbnailBasePath = path.join(dir, "thumbnail-base.jpg");
@@ -322,7 +594,11 @@ export class PipelineOrchestrator {
         const { audioPath, posterPath } = job.assets;
         // Work files are gone (cache evicted; the job record came from the state branch): rebuild them, keeping the metadata.
         if (!fileOk(audioPath) || !fileOk(posterPath)) return this.store.setState(job.id, "pending");
-        const videoPath = path.join(dir, "video.mp4");
+        const videoSlug = slugifyKeyword(job.metadata?.mainKeyword || job.metadata?.title || "video");
+        const videoPath =
+          job.assets.videoPath && fileOk(job.assets.videoPath, 10_000)
+            ? job.assets.videoPath
+            : path.join(dir, `${videoSlug}.mp4`);
         if (!fileOk(videoPath, 10_000)) {
           const studio = job.options.studio;
           const captions = studio?.captions !== false && fileOk(job.assets.captionsPath, 2) ? (JSON.parse(fs.readFileSync(job.assets.captionsPath!, "utf8")) as CaptionSegment[]) : undefined;
@@ -370,13 +646,14 @@ export class PipelineOrchestrator {
         }
         return this.store.setState(job.id, "rendered", { assets: { ...job.assets, videoPath } });
       }
-      case "rendered": {
+      case "rendered":
+      case "QUEUED_YT_LIMIT": {
         if (!job.metadata || !fileOk(job.assets.videoPath)) {
           // Cache evicted: keep an upload YouTube still has, else rebuild the video.
           if (job.youtubeVideoId && (await this.yt().exists(job.youtubeVideoId))) {
-            return this.store.setState(job.id, "uploaded", { youtubeUrl: `https://youtu.be/${job.youtubeVideoId}` });
+            return this.store.setState(job.id, "uploaded", { youtubeUrl: `https://youtu.be/${job.youtubeVideoId}`, deferredUntil: undefined, lastError: undefined });
           }
-          return this.store.setState(job.id, "pending", { youtubeVideoId: undefined });
+          return this.store.setState(job.id, "pending", { youtubeVideoId: undefined, deferredUntil: undefined });
         }
         reportProgress("upload", 0);
         const r = await this.yt().upload({
@@ -390,11 +667,68 @@ export class PipelineOrchestrator {
           notBefore: job.options.studio?.appliedAt ?? job.createdAt,
           aiDisclosure: job.options.studio?.aiDisclosure,
           // Saved before the status check, so a quota error there can't lose the id (and cause a re-upload).
-          onUploaded: (youtubeVideoId) => void this.store.update(job.id, { youtubeVideoId }),
+          onUploaded: (youtubeVideoId) => void this.store.update(job.id, { youtubeVideoId, youtubeUrl: `https://youtu.be/${youtubeVideoId}` }),
+          onScheduleAdjusted: (publishAt) => {
+            job = this.store.update(job.id, { publishAt });
+          },
         });
         return this.store.setState(job.id, "uploaded", { youtubeVideoId: r.videoId, youtubeUrl: r.url, publishAt: r.publishAt ?? job.publishAt, deferredUntil: undefined, lastError: undefined });
       }
-      case "uploaded": {
+      case "QUEUED_YT_UPDATE": {
+        const u = job.update;
+        if (!u) throw new PermanentError("missing video update payload");
+        if (!u.metadataUpdated) {
+          reportProgress("upload", 30, "YouTube videos.update");
+          const upd = await this.yt().updateVideo({
+            videoId: u.videoId,
+            title: u.title,
+            description: u.description,
+            tags: u.tags,
+            categoryId: u.categoryId,
+          });
+          job = this.store.update(job.id, {
+            youtubeVideoId: upd.videoId,
+            youtubeUrl: upd.url,
+            update: { ...u, metadataUpdated: true },
+          });
+        }
+        if (u.generateThumbnail && !fileOk(job.assets.thumbnailPath)) {
+          const dir = this.workDir(job);
+          const thumbnailPath = path.join(dir, "thumbnail.jpg");
+          await this.buildUpdateThumbnail(
+            job.id,
+            dir,
+            job.ratio,
+            {
+              title: u.title,
+              description: u.description,
+              tags: u.tags,
+              thumbnailHeadline: u.thumbnailHeadline || "नया अपडेट",
+              visualDirection: u.visualDirection || `High-contrast thumbnail background for "${u.title}", expressive focal subject, dark space for text, no text.`,
+            },
+            u.thumbnailBaseUrl,
+            thumbnailPath,
+          );
+          job = this.store.update(job.id, { assets: { ...job.assets, thumbnailPath } });
+        }
+        reportProgress("thumbnail");
+        if (!job.thumbnailSet && fileOk(job.assets.thumbnailPath)) {
+          try {
+            await this.yt().setThumbnail(u.videoId, job.assets.thumbnailPath);
+            job = this.store.update(job.id, { thumbnailSet: true });
+          } catch (err) {
+            if (!(err instanceof PermanentError)) throw err;
+            log.warn({ err: err.message }, "custom thumbnail not set");
+            job = this.store.update(job.id, { lastError: err.message });
+          }
+        }
+        return this.store.setState(job.id, "updated", {
+          deferredUntil: undefined,
+          ...(job.thumbnailSet || !fileOk(job.assets.thumbnailPath) ? { lastError: undefined } : {}),
+        });
+      }
+      case "uploaded":
+      case "QUEUED_THUMBNAIL_ONLY": {
         if (!job.youtubeVideoId) throw new PermanentError("missing youtubeVideoId");
         reportProgress("thumbnail");
         if (!job.thumbnailSet && fileOk(job.assets.thumbnailPath)) {
@@ -407,8 +741,11 @@ export class PipelineOrchestrator {
             job = this.store.update(job.id, { lastError: err.message });
           }
         }
+        if (job.options.mode === "update") {
+          return this.store.setState(job.id, "updated", { deferredUntil: undefined, ...(job.thumbnailSet ? { lastError: undefined } : {}) });
+        }
         const scheduled = !!job.publishAt && Date.parse(job.publishAt) > Date.now();
-        return this.store.setState(job.id, scheduled ? "scheduled" : "published");
+        return this.store.setState(job.id, scheduled ? "scheduled" : "published", { deferredUntil: undefined, ...(job.thumbnailSet ? { lastError: undefined } : {}) });
       }
       default:
         return job;
@@ -418,5 +755,6 @@ export class PipelineOrchestrator {
   private cleanup(job: StoredJob): void {
     if (this.cfg.KEEP_ARTIFACTS) return;
     for (const f of ["audio.mp3", "analysis.wav", "video.mp4", "thumbnail-base.jpg"]) fs.rmSync(path.join(this.cfg.WORK_DIR, job.id, f), { force: true });
+    if (job.assets.videoPath) fs.rmSync(job.assets.videoPath, { force: true });
   }
 }

@@ -94,7 +94,8 @@ const state = {
   view: 0,
   token: store.get("token"),
   login: "",
-  source: null, // { url, videoId, short, title, author, thumb }
+  source: null, // { url, videoId, short, title, author, thumb, ... }
+  inspected: null, // full YouTube Data API video details when available
   images: { poster: null, thumbnail: null }, // { file, url, ext, el }
   mode: { poster: "mine", thumbnail: "mine" },
   titleIdx: -1,
@@ -103,6 +104,31 @@ const state = {
   aiDisclosure: null, // null = follow uploads
   busy: false,
 };
+
+function papiConfig() {
+  return {
+    url: (store.get("papiUrl") || "").replace(/\/+$/, ""),
+    token: store.get("papiToken") || "",
+    ytApiKey: store.get("ytApiKey") || "",
+  };
+}
+async function papiFetch(p, opts = {}) {
+  const { url, token } = papiConfig();
+  if (!url) throw new Error("Pipeline Server URL set nahi hai");
+  const res = await fetch(`${url}${p}`, {
+    ...opts,
+    headers: {
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(opts.body ? { "Content-Type": "application/json" } : {}),
+      ...(opts.headers || {}),
+    },
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok && res.status !== 202 && res.status !== 404) {
+    throw new Error(body.error || `Server error (${res.status})`);
+  }
+  return { status: res.status, body };
+}
 
 // ---------- GitHub API ----------
 async function gh(path, opts = {}) {
@@ -259,7 +285,7 @@ function go(n) {
   if (state.view === 2) updatePrompts();
   if (state.view === 3) drawTiles();
   else cancelAnimationFrame(anim);
-  if (state.view === 4) (makeTitles(), refreshChecks());
+  if (state.view === 4) (makeTitles(), renderUpdateWorkspace(), refreshChecks());
   if (state.view === 5) refreshPublish();
   window.scrollTo({ top: 0 });
 }
@@ -303,13 +329,18 @@ const WANTS = {
   video: ["Video ka URL", "Video ka audio alag nikal ke naye poster, spectrum aur lyrics ke saath jodega.", [["Video", "mp4"], ["Audio", "mp3"], ["Details", "Title, duration"]]],
   lyrics: ["Song ka URL", "Audio sunke lyrics word-by-word sync honge (Whisper), karaoke style.", [["Audio", "mp3"], ["Lyrics timing", "Auto"], ["Details", "Title, duration"]]],
   details: ["Video ka URL", "Video banegi aur title, description, tags ka draft milega. YouTube pe upload nahi hoga.", [["Video", "mp4 (download)"], ["Details", "Title, tags, description"]]],
+  update: ["Existing YouTube Video ka URL", "Video dobara upload nahi hogi — sirf Title, Description, Tags aur Thumbnail update honge.", [["Video upload", "Skipped (no duplicate)"], ["YouTube update", "videos.update + thumbnails.set"]]],
 };
+function isUpdateMode() {
+  return seg("want") === "update";
+}
 function sourceTexts() {
   const o = seg("owner");
   const w = seg("want");
   $("ownerHint").textContent = OWNERS[o];
   $("ownerHint").className = `hint${o === "other" ? " warn" : ""}`;
   if (o === "other" || w === "details") $("upload").checked = false;
+  if (w === "update") $("upload").checked = true;
   const [label, hint, outs] = WANTS[w];
   $("urlLabel").textContent = label;
   $("urlHint").textContent = hint;
@@ -317,7 +348,7 @@ function sourceTexts() {
   const rows = s
     ? [["Format", `${s.short ? "Short" : "Video"} → ${ratio()}`, "teal"], ...outs.map(([k, v]) => [k, v, "teal"])]
     : outs.map(([k, v]) => [k, v, "teal"]);
-  rows.push(["Poster + thumbnail", "Step 2", "amber"]);
+  if (w !== "update") rows.push(["Poster + thumbnail", "Step 2", "amber"]);
   $("outputs").innerHTML = rows.map(([k, v, c]) => `<div><span>${esc(k)}</span><span class="${c}">${esc(v)}</span></div>`).join("");
   if (s) {
     $("srcThumb").style.backgroundImage = `url("${s.thumb}")`;
@@ -326,14 +357,19 @@ function sourceTexts() {
     $("srcThumb").style.backgroundImage = "";
     $("srcText").textContent = "Title, channel aur format URL check hote hi yahan aayenge.";
   }
+  $("step1Next").textContent = w === "update" ? "Next: Current vs. New Optimization" : "Next: Images";
+  $("step1Next").dataset.go = w === "update" ? "4" : "2";
+  renderYouTubeStatus();
   renderHeader();
 }
 function parseUrl(u) {
+  const raw = String(u || "").trim();
+  if (/^[\w-]{11}$/.test(raw)) return { videoId: raw, short: false, url: `https://www.youtube.com/watch?v=${raw}` };
   try {
-    const url = new URL(u.trim());
+    const url = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`);
     if (!/(^|\.)youtube\.com$|(^|\.)youtu\.be$/.test(url.hostname)) return null;
-    let id = url.hostname.endsWith("youtu.be") ? url.pathname.slice(1) : url.searchParams.get("v");
-    const shorts = url.pathname.match(/^\/(shorts|live|embed)\/([\w-]{11})/);
+    let id = url.hostname.endsWith("youtu.be") ? url.pathname.slice(1).split("/")[0] : url.searchParams.get("v");
+    const shorts = url.pathname.match(/^\/(shorts|live|embed|v)\/([\w-]{11})/);
     if (shorts) id = shorts[2];
     if (!id || !/^[\w-]{11}$/.test(id)) return null;
     return { videoId: id, short: !!shorts && shorts[1] === "shorts", url: shorts?.[1] === "shorts" ? `https://www.youtube.com/shorts/${id}` : `https://www.youtube.com/watch?v=${id}` };
@@ -341,47 +377,168 @@ function parseUrl(u) {
     return null;
   }
 }
+function privacyLabel(v) {
+  if (!v) return "Public / Verified";
+  if (v.publishAt && Date.parse(v.publishAt) > Date.now()) return `Scheduled (${fmtIst(v.publishAt)})`;
+  return String(v.privacyStatus || "public").replace(/^\w/, (c) => c.toUpperCase());
+}
+function renderYouTubeStatus() {
+  const card = $("ytStatusCard");
+  const ins = state.inspected;
+  if (!ins) {
+    card.classList.add("hidden");
+    $("goUpdateNow").classList.add("hidden");
+    return;
+  }
+  card.classList.remove("hidden");
+  const badge = $("ytBadge");
+  if (!ins.exists) {
+    badge.className = "yt-badge bad";
+    badge.textContent = "❌ Not Found / Invalid URL";
+    $("ytMetaRows").innerHTML = `<div><span>Video ID</span><span>${esc(ins.videoId)}</span></div>`;
+    $("jumpUpdateBtn").classList.add("hidden");
+    $("goUpdateNow").classList.add("hidden");
+    return;
+  }
+  badge.className = "yt-badge ok";
+  badge.textContent = "✅ Already Uploaded on YouTube";
+  const rows = [
+    ["Video ID", ins.videoId],
+    ["Channel", ins.channelTitle || "(Unknown)"],
+    ["Status", privacyLabel(ins)],
+    ...(ins.publishAt ? [["Schedule", fmtIst(ins.publishAt)]] : []),
+    ...(ins.statistics?.viewCount !== undefined ? [["Views", Number(ins.statistics.viewCount).toLocaleString("en-IN")]] : []),
+  ];
+  $("ytMetaRows").innerHTML = rows.map(([k, v]) => `<div><span>${esc(k)}</span><span>${esc(v)}</span></div>`).join("");
+  $("jumpUpdateBtn").classList.remove("hidden");
+  $("goUpdateNow").classList.remove("hidden");
+}
+async function inspectVideoDetails(ref) {
+  const { url, token, ytApiKey } = papiConfig();
+  if (url && token) {
+    try {
+      const { body } = await papiFetch(`/youtube/inspect?url=${encodeURIComponent(ref.url)}`);
+      if (body?.video) return body.video;
+    } catch {}
+  }
+  if (ytApiKey) {
+    try {
+      const r = await fetch(`https://www.googleapis.com/youtube/v3/videos?part=snippet,status,statistics,contentDetails&id=${encodeURIComponent(ref.videoId)}&key=${encodeURIComponent(ytApiKey)}`);
+      if (r.ok) {
+        const d = await r.json();
+        const it = d.items?.[0];
+        if (!it) return { videoId: ref.videoId, url: ref.url, exists: false, title: "", description: "", tags: [] };
+        const th = it.snippet?.thumbnails || {};
+        return {
+          videoId: ref.videoId,
+          url: ref.url,
+          exists: true,
+          channelId: it.snippet?.channelId,
+          channelTitle: it.snippet?.channelTitle,
+          title: it.snippet?.title || "",
+          description: it.snippet?.description || "",
+          tags: it.snippet?.tags || [],
+          categoryId: it.snippet?.categoryId,
+          privacyStatus: it.status?.privacyStatus,
+          publishAt: it.status?.publishAt,
+          publishedAt: it.snippet?.publishedAt,
+          thumbnailUrl: th.maxres?.url || th.standard?.url || th.high?.url || th.medium?.url || `https://i.ytimg.com/vi/${ref.videoId}/hqdefault.jpg`,
+          statistics: it.statistics,
+        };
+      }
+    } catch {}
+  }
+  const watch = `https://www.youtube.com/watch?v=${ref.videoId}`;
+  let meta = null;
+  try {
+    const r = await fetch(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(watch)}`);
+    if (r.ok) meta = await r.json();
+  } catch {
+    try {
+      const r2 = await fetch(`https://noembed.com/embed?url=${encodeURIComponent(watch)}`);
+      if (r2.ok) {
+        const j = await r2.json();
+        if (!j.error) meta = j;
+      }
+    } catch {}
+  }
+  if (!meta) return { videoId: ref.videoId, url: ref.url, exists: false, title: "", description: "", tags: [] };
+  return {
+    videoId: ref.videoId,
+    url: ref.url,
+    exists: true,
+    channelTitle: meta.author_name || "",
+    title: meta.title || "",
+    description: "",
+    tags: [],
+    privacyStatus: "public",
+    thumbnailUrl: `https://i.ytimg.com/vi/${ref.videoId}/maxresdefault.jpg`,
+  };
+}
 async function checkUrl() {
   const typed = $("url").value;
   const ref = parseUrl(typed);
   const msg = $("urlMsg");
   state.source = null;
+  state.inspected = null;
   if (!ref) {
     msg.className = "msg bad";
-    msg.textContent = "Ye YouTube video ya Shorts URL nahi lagta. (Poore channel ke liye repo ka issue form use karo.)";
+    msg.textContent = "❌ Not Found / Invalid URL — sahi YouTube video ya Shorts link paste karo.";
     return sourceTexts();
   }
   msg.className = "msg";
-  msg.textContent = "Check kar raha hoon…";
-  let meta = {};
-  const watch = `https://www.youtube.com/watch?v=${ref.videoId}`;
-  try {
-    meta = await (await fetch(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(watch)}`)).json();
-  } catch {
-    try {
-      meta = await (await fetch(`https://noembed.com/embed?url=${encodeURIComponent(watch)}`)).json();
-    } catch {}
-  }
+  msg.textContent = "Check kar raha hoon (videos.list / lookup)…";
+  const ins = await inspectVideoDetails(ref);
   if ($("url").value !== typed) return; // edited while checking
-  state.source = { ...ref, title: meta.title || "", author: meta.author_name || "", thumb: `https://i.ytimg.com/vi/${ref.videoId}/hqdefault.jpg` };
+  state.inspected = ins;
+  if (!ins.exists) {
+    msg.className = "msg bad";
+    msg.textContent = "❌ Not Found / Invalid URL — video YouTube par nahi mila ya private/inaccessible hai.";
+    return sourceTexts();
+  }
+  state.source = {
+    ...ref,
+    title: ins.title || "",
+    author: ins.channelTitle || "",
+    thumb: ins.thumbnailUrl || `https://i.ytimg.com/vi/${ref.videoId}/hqdefault.jpg`,
+  };
   msg.className = "msg ok";
-  msg.textContent = "URL sahi hai. MP3 workflow nikalega (OVD).";
+  msg.textContent = `✅ Already Uploaded on YouTube (${privacyLabel(ins)}).`;
+  if (isUpdateMode()) {
+    populateFromInspected();
+  }
   sourceTexts();
   updatePrompts();
   makeTitles();
   refreshChecks();
 }
+function enterUpdateMode() {
+  setSeg("want", "update");
+  $("rights").checked = true;
+  if (state.inspected?.exists) populateFromInspected();
+  sourceTexts();
+  go(4);
+}
+$("jumpUpdateBtn").onclick = enterUpdateMode;
+$("goUpdateNow").onclick = enterUpdateMode;
 $("check").onclick = checkUrl;
 $("url").addEventListener("keydown", (e) => e.key === "Enter" && checkUrl());
+$("url").addEventListener("paste", () => setTimeout(() => { if (parseUrl($("url").value)) checkUrl(); }, 50));
 // A checked source belongs to the exact URL that was checked.
 $("url").addEventListener("input", () => {
-  if (!state.source) return;
+  if (!state.source && !state.inspected) return;
   state.source = null;
+  state.inspected = null;
   $("urlMsg").className = "msg";
   $("urlMsg").textContent = "URL badla: dobara Check URL dabao.";
   sourceTexts();
   refreshChecks();
 });
+for (const k of ["papiUrl", "papiToken", "ytApiKey"]) {
+  const el = $(k);
+  el.value = store.get(k) || "";
+  el.addEventListener("input", () => store.set(k, el.value.trim() || null));
+}
 $("rights").onchange = () => (renderHeader(), refreshChecks());
 
 async function loadChannels() {
@@ -407,9 +564,32 @@ async function loadChannels() {
 }
 
 // ---------- step 2: prompts + uploads ----------
+function cleanTopic(title) {
+  return String(title || "")
+    .replace(/#[^\s#]+/g, "")
+    .replace(/\s*[|｜-]\s*[^|｜-]*$/, (m) => (m.length < 28 ? "" : m))
+    .replace(/[^\p{L}\p{N}\s|]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+function trimWords(text, max) {
+  const chars = [...String(text || "").trim()];
+  if (chars.length <= max) return chars.join("");
+  const cut = chars.slice(0, max).join("");
+  const sp = cut.lastIndexOf(" ");
+  return (sp > max * 0.5 ? cut.slice(0, sp) : cut).trim();
+}
 function subject() {
   const t = `${state.source?.title || ""} ${state.source?.author || ""}`;
-  return findDeity(t) || { en: "a Hindu deity from the song", hi: "भक्ति", look: "the deity the song is about, in traditional iconography, divine golden aura" };
+  const found = findDeity(t);
+  if (found) return found;
+  const topic = cleanTopic(state.source?.title);
+  const shortHook = topic ? trimWords(topic, 26) : "खास संदेश";
+  return {
+    en: topic || "Main Subject",
+    hi: shortHook,
+    look: topic ? `expressive close-up focal subject representing "${topic}", strong emotion, dramatic rim lighting` : "an expressive focal subject with clear emotion and dramatic rim lighting",
+  };
 }
 function ratio() {
   const r = seg("ratio");
@@ -426,10 +606,10 @@ function updatePrompts() {
   const { pw, ph, tw, th } = dims(r);
   $("posterSpec").textContent = `${r}, ${pw} x ${ph}, bina text`;
   $("thumbSpec").textContent = `${r}, ${tw} x ${th}, text overlay ke saath`;
-  const song = state.source?.title ? ` The song: "${state.source.title}".` : "";
+  const song = state.source?.title ? ` Topic/Audio: "${state.source.title}".` : "";
   if (!$("posterPrompt").dataset.edited)
     $("posterPrompt").value = [
-      `${portrait ? "Vertical" : "Widescreen"} devotional poster, ${r}, ${pw}x${ph}. Subject: ${d.look}.${song}`,
+      `${portrait ? "Vertical" : "Widescreen"} devotional/music poster, ${r}, ${pw}x${ph}. Subject: ${d.look}.${song}`,
       "Divine glowing aura, rich saturated colours, highly detailed painterly realism, cinematic lighting, sacred and peaceful mood.",
       portrait
         ? "Main subject in the top 60% of the frame. Bottom 35% calm, low detail, soft darker area (kept free for audio spectrum and captions)."
@@ -438,10 +618,11 @@ function updatePrompts() {
     ].join("\n");
   if (!$("thumbPrompt").dataset.edited)
     $("thumbPrompt").value = [
-      `YouTube ${portrait ? "Shorts cover" : "thumbnail"}, ${r}, ${tw}x${th}. Subject: ${d.look}.`,
-      `Cinematic lighting, very high contrast, vivid colours, golden rim light, ${portrait ? "subject in the upper half, calm dark space in the middle-lower part for text" : "strong focal subject on the right third, calm dark space on the left for text"}.`,
-      `Overlay text: "${head}" in huge bold ${/[\u0900-\u097F]/.test(head) ? "Hindi (Devanagari) " : ""}font, white/yellow with thick black outline, readable at phone size${portrait ? ", keep the bottom 15% empty" : ", keep the bottom-right corner empty"}.`,
-      "Only that text. No logos, no watermark.",
+      `High-CTR YouTube ${portrait ? "Shorts cover" : "thumbnail"} (${r}, ${tw}x${th}) following the Rule of 3 Elements ONLY:`,
+      `1. Subject: Expressive focal shot of ${d.look}, clear emotion and eye contact toward the viewer, golden rim light.`,
+      `2. Background: Clean, dark, high-contrast atmospheric background (zero clutter, zero extra objects).${song}`,
+      `3. Text: ${portrait ? "In the lower-middle dark zone (keep the bottom 15% empty for Shorts UI)" : "On the left dark negative space (keep bottom-right corner empty)"}, huge bold ${/[\u0900-\u097F]/.test(head) ? "Hindi (Devanagari) " : ""}text "${head}" in bright Yellow/White with thick black outline, readable at 10% mobile zoom-out.`,
+      "Do NOT repeat the full video title (keep curiosity gap). Only that text. No logos, no watermark, no border.",
     ].join("\n");
   fitPrompts();
 }
@@ -904,12 +1085,33 @@ function drawCaption(x, W, H, L, look, accent, all, t, strong) {
 
 // ---------- step 4: YouTube details ----------
 let titleOpts = [];
+function mainPhrase(title) {
+  const parts = String(title || "")
+    .replace(/#[^\s#]+/g, "")
+    .split(/[|｜–—-]+/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const latin = parts.find((p) => /[a-zA-Z]{3}/.test(p) && !/shorts/i.test(p));
+  return latin || cleanTopic(parts[0] || title);
+}
 /** `sync` rewrites the title field to the picked suggestion; typing in the field only re-highlights. */
 function makeTitles(sync = true) {
-  const raw = (state.source?.title || "").replace(/#[^\s#]+/g, "").replace(/\s*[|｜-]\s*[^|｜-]*$/, (m) => (m.length < 30 ? "" : m)).trim();
+  const rawTitle = state.source?.title || "";
+  const raw = cleanTopic(rawTitle);
+  const kw = mainPhrase(rawTitle);
   const d = subject();
   const short = ratio() === "9:16" ? " #Shorts" : "";
-  titleOpts = raw ? [`${raw} | Lyrics${short}`, `${raw} 🙏 ${d.hi}${short}`, `${d.en} Bhajan with Lyrics | ${raw}`.slice(0, 100 - short.length) + short].map((o) => o.slice(0, 100)) : [];
+  const cap = 60 - short.length;
+  if (raw) {
+    const candidates = [
+      `${trimWords(kw, cap - 9)} | Lyrics${short}`,
+      `${trimWords(kw, cap - (d.hi.length + 4))} 🙏 ${d.hi}${short}`,
+      `${trimWords(raw, cap)}${short}`,
+    ].map((t) => t.replace(/\s+/g, " ").trim());
+    titleOpts = [...new Set(candidates)].filter(Boolean);
+  } else {
+    titleOpts = [];
+  }
   if (sync && state.titleIdx >= 0) {
     if (titleOpts[state.titleIdx]) $("title").value = titleOpts[state.titleIdx];
     else (state.titleIdx = -1), ($("title").value = "");
@@ -956,6 +1158,232 @@ $("tagInput").addEventListener("blur", () => {
 });
 const aiOn = () => (state.aiDisclosure ?? !!(state.images.poster || state.images.thumbnail));
 $("aiDisclosure").onclick = () => ((state.aiDisclosure = !aiOn()), refreshChecks());
+
+function populateFromInspected() {
+  const ins = state.inspected;
+  if (!ins?.exists) return;
+  if (!$("title").value.trim() && ins.title) $("title").value = ins.title.slice(0, 100);
+  if (!$("description").value.trim() && ins.description) $("description").value = ins.description;
+  if (!state.tags.length && Array.isArray(ins.tags) && ins.tags.length) {
+    state.tags = ins.tags.slice();
+    renderTags();
+  }
+}
+function renderUpdateWorkspace() {
+  const active = isUpdateMode() && !!state.inspected?.exists;
+  $("updateWorkspace").classList.toggle("hidden", !active);
+  $("updateYtBtn").classList.toggle("hidden", !active);
+  $("approveGoBtn").classList.toggle("hidden", active);
+  $("step4Title").textContent = active ? "Current vs. New Optimization" : "YouTube details";
+  $("step4Lead").textContent = active
+    ? "Nayi announcement ke hisaab se Title, Description, Tags aur Thumbnail update karo — video dobara upload nahi hoga."
+    : "Workflow draft banayega. Yahan edit karo ya Auto chhod do. Jo khaali rahega wo AI (ya template) bharega.";
+  if (!active) return;
+  const ins = state.inspected;
+  $("curStatusBadge").textContent = `✅ ${privacyLabel(ins)}`;
+  const thumbImg = $("curThumb");
+  thumbImg.onerror = () => {
+    if (thumbImg.src.includes("maxresdefault.jpg")) thumbImg.src = `https://i.ytimg.com/vi/${ins.videoId}/hqdefault.jpg`;
+  };
+  thumbImg.src = ins.thumbnailUrl || `https://i.ytimg.com/vi/${ins.videoId}/hqdefault.jpg`;
+  $("curTitle").textContent = ins.title || "(empty)";
+  $("curSchedule").textContent = ins.publishAt ? `Scheduled: ${fmtIst(ins.publishAt)}` : ins.publishedAt ? `Published: ${fmtIst(ins.publishedAt)}` : privacyLabel(ins);
+  $("curDesc").textContent = ins.description || "(No description fetched — connect Pipeline Server or YouTube API key for private/full metadata)";
+  $("curTags").innerHTML = (ins.tags || []).length ? ins.tags.map((t) => `<span>${esc(t)}</span>`).join("") : `<span class="muted">No tags</span>`;
+  $("catLabel").textContent = ins.categoryId === "10" ? "Music (10)" : ins.categoryId ? `Category ${ins.categoryId}` : "Music";
+}
+$("dlCurThumb").onclick = async () => {
+  const src = $("curThumb").src;
+  if (!src) return;
+  try {
+    const blob = await (await fetch(src)).blob();
+    const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: `${state.inspected?.videoId || "youtube"}-thumbnail.jpg` });
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 30_000);
+  } catch {
+    window.open(src, "_blank", "noopener,noreferrer");
+  }
+};
+$("useCurThumb").onclick = async () => {
+  const src = $("curThumb").src;
+  if (!src) return;
+  try {
+    const blob = await (await fetch(src)).blob();
+    const file = new File([blob], `${state.inspected?.videoId || "thumb"}.jpg`, { type: blob.type || "image/jpeg" });
+    await imageSetters.poster?.(file);
+    await imageSetters.thumbnail?.(file);
+    $("reoptMsg").className = "msg ok";
+    $("reoptMsg").textContent = "Existing thumbnail poster + thumbnail slot me load ho gaya (Step 2 me edit/regenerate kar sakte ho).";
+  } catch (e) {
+    $("reoptMsg").className = "msg bad";
+    $("reoptMsg").textContent = `Thumbnail fetch CORS blocked: ${e.message}. Download karke Step 2 me upload karo.`;
+  }
+};
+$("reoptBtn").onclick = async () => {
+  const ann = $("announcementInput").value.trim();
+  const msg = $("reoptMsg");
+  if (!ann) {
+    msg.className = "msg bad";
+    msg.textContent = "Pehle New Announcement / Hook likho.";
+    return;
+  }
+  if (!state.source) return;
+  msg.className = "msg";
+  msg.textContent = "100/100 SEO suggestions ban raha hai…";
+  const { url, token } = papiConfig();
+  if (url && token) {
+    try {
+      const { status, body } = await papiFetch("/youtube/reoptimize", {
+        method: "POST",
+        body: JSON.stringify({ url: state.source.url, announcement: ann, ratio: seg("ratio"), current: state.inspected }),
+      });
+      if (status === 200 && body?.suggested) {
+        const s = body.suggested;
+        $("title").value = s.title || "";
+        $("description").value = s.description || "";
+        state.tags = Array.isArray(s.tags) ? s.tags : [];
+        if (s.thumbnailHeadline) {
+          $("headline").value = s.thumbnailHeadline;
+          $("headline").dataset.edited = "1";
+          updatePrompts();
+        }
+        renderTags();
+        makeTitles(false);
+        refreshChecks();
+        msg.className = "msg ok";
+        msg.textContent = "AI Re-optimization ready! Title, Description, Tags aur Step 2 Thumbnail text update ho gaya.";
+        return;
+      }
+    } catch (e) {
+      msg.textContent = `Server AI fallback (${e.message}), local SEO template use kar raha hoon…`;
+    }
+  }
+  const kw = mainPhrase(state.inspected?.title || state.source.title);
+  const short = ratio() === "9:16" ? " #Shorts" : "";
+  const cap = 60 - short.length;
+  const newTitle = `${trimWords(kw, Math.max(18, cap - Math.min(24, ann.length + 3)))} | ${trimWords(ann, 22)}${short}`;
+  const curDesc = state.inspected?.description || state.source.title || "";
+  const newDesc = `${newTitle}\n${ann} — ${kw}\n\n${curDesc}`.trim().slice(0, 4800);
+  const annTag = ann.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, "").trim();
+  $("title").value = newTitle.slice(0, 100);
+  $("description").value = newDesc;
+  if (kw && !state.tags.includes(kw.toLowerCase())) state.tags.unshift(kw.toLowerCase());
+  if (annTag && annTag.length <= 60 && !state.tags.includes(annTag)) state.tags.splice(1, 0, annTag);
+  const headWords = ann.split(/\s+/).slice(0, 3).join(" ");
+  if (headWords) {
+    $("headline").value = headWords;
+    $("headline").dataset.edited = "1";
+    updatePrompts();
+  }
+  renderTags();
+  makeTitles(false);
+  refreshChecks();
+  msg.className = "msg ok";
+  msg.textContent = "SEO suggestions fill ho gaye! Ab edit ya direct update karo.";
+};
+
+const fileToDataUrl = (file) =>
+  new Promise((ok, bad) => {
+    const r = new FileReader();
+    r.onload = () => ok(r.result);
+    r.onerror = bad;
+    r.readAsDataURL(file);
+  });
+
+async function trackServerJob(id, title, initialJob) {
+  const gen = ++live.gen;
+  live.id = id;
+  live.phase = "upload";
+  $("timeline").dataset.live = "1";
+  live.since = Date.parse(initialJob?.createdAt || "") || Date.now();
+  clearInterval(live.timer);
+  live.timer = setInterval(tickElapsed, 1000);
+  const renderServerState = (job) => {
+    const res = {
+      status: ["QUEUED_YT_UPDATE", "QUEUED_YT_LIMIT", "QUEUED_THUMBNAIL_ONLY"].includes(job.state) ? "deferred" : job.state === "failed" ? "failed" : "done",
+      jobs: [{ ...job, onYoutube: !!job.youtubeVideoId }],
+    };
+    const st = finalStages(res, true);
+    timeline(st, true);
+    if (res.status === "deferred") {
+      showProgress("upload", 0, "Queue me safe — YouTube API reset ka wait", true, "wait");
+      return false;
+    }
+    const failed = res.status === "failed";
+    showProgress("live", 100, failed ? "Ruk gaya: neeche dekho" : "Ho gaya (YouTube Updated)", true, failed ? "fail" : "done");
+    return true;
+  };
+  if (renderServerState(initialJob)) {
+    clearInterval(live.timer);
+    tickElapsed();
+    return;
+  }
+  for (;;) {
+    await sleep(15_000);
+    if (gen !== live.gen) return;
+    try {
+      const { status, body } = await papiFetch(`/jobs/${id}`);
+      if (status === 200 && body?.job && renderServerState(body.job)) break;
+    } catch {}
+  }
+  clearInterval(live.timer);
+  tickElapsed();
+}
+
+$("updateYtBtn").onclick = async () => {
+  const msg = $("updateMsg");
+  msg.className = "msg";
+  addTags($("tagInput").value);
+  $("tagInput").value = "";
+  const title = $("title").value.trim();
+  const description = $("description").value.trim();
+  if (!state.source) {
+    msg.className = "msg bad";
+    msg.textContent = "Step 1 me YouTube URL check karo.";
+    return;
+  }
+  if (!title) {
+    msg.className = "msg bad";
+    msg.textContent = "Update karne ke liye Title khali nahi ho sakta.";
+    return;
+  }
+  const { url, token } = papiConfig();
+  if (url && token) {
+    state.busy = true;
+    $("updateYtBtn").disabled = true;
+    msg.textContent = "YouTube videos.update + thumbnails.set chal raha hai…";
+    try {
+      const payload = {
+        url: state.source.url,
+        ratio: ratio(),
+        title,
+        description,
+        tags: state.tags,
+        categoryId: state.inspected?.categoryId,
+        announcement: $("announcementInput").value.trim() || undefined,
+        generateThumbnail: $("regenThumb").checked,
+        thumbnailHeadline: $("headline").value.trim() || undefined,
+        thumbnailBaseUrl: $("regenThumb").checked ? state.inspected?.thumbnailUrl : undefined,
+        ...(state.images.thumbnail ? { thumbnailBase64: await fileToDataUrl(state.images.thumbnail.file) } : {}),
+        ...(state.images.poster ? { posterBase64: await fileToDataUrl(state.images.poster.file) } : {}),
+      };
+      const { body } = await papiFetch("/youtube/update", { method: "POST", body: JSON.stringify(payload) });
+      if (!body?.job) throw new Error(body?.error || "Update fail hua");
+      go(5);
+      trackServerJob(body.job.id, title, body.job);
+      return;
+    } catch (e) {
+      msg.className = "msg bad";
+      msg.textContent = `Update fail hua: ${e.message}`;
+    } finally {
+      state.busy = false;
+      $("updateYtBtn").disabled = false;
+    }
+    return;
+  }
+  // Fallback when no direct Pipeline Server is configured: go to Step 5 to submit update-only workflow (no video re-upload)
+  go(5);
+};
 
 // YouTube limits (same as src/studio.ts + metadataGenerator): title 100 chars, description 5000 bytes, tags <= 60 chars each, 500 total.
 function checks() {
@@ -1013,7 +1441,7 @@ function refreshPublish() {
   $("privacyNote").textContent = w === "now" ? "" : "Schedule wali video publish time tak Private rehti hai, phir apne aap Public.";
   const priv = seg("privacy");
   $("warn").textContent = CREATOR ? "Request, images aur video Creator server pe private rehte hain. Render GitHub Actions pe free hota hai, upload is channel ke Creator login se." : `Dhyan do: request (title, description, tags aur images) is repo ki public spectrum-uploads branch pe save hoti hai.${priv !== "public" ? " Unlisted/Private video ka link wahan nahi likha jaata, par details dikh sakti hain." : ""}`;
-  $("go").textContent = !upload ? "Sirf video banao (render)" : w === "now" ? "Render and publish now" : w === "schedule" ? "Render and schedule" : "Add to auto queue";
+  $("go").textContent = seg("want") === "update" ? "Update existing YouTube video (no re-upload)" : !upload ? "Sirf video banao (render)" : w === "now" ? "Render and publish now" : w === "schedule" ? "Render and schedule" : "Add to auto queue";
   const pv = state.images.thumbnail?.url || state.source?.thumb;
   if (pv) $("pvThumb").src = pv;
   else $("pvThumb").removeAttribute("src");
@@ -1053,9 +1481,22 @@ $("go").onclick = async () => {
       const title = $("title").value.trim();
       const desc = $("description").value.trim();
       const want = seg("want");
+      const updateExtras =
+        want === "update"
+          ? {
+              mode: "update",
+              videoId: state.source.videoId,
+              announcement: $("announcementInput").value.trim() || undefined,
+              categoryId: state.inspected?.categoryId,
+              generateThumbnail: $("regenThumb").checked,
+              thumbnailHeadline: $("headline").value.trim() || undefined,
+              thumbnailBaseUrl: $("regenThumb").checked ? state.inspected?.thumbnailUrl : undefined,
+            }
+          : {};
       const req = {
         url: state.source.url,
         ratio: seg("ratio"),
+        ...updateExtras,
         ...(title ? { title } : {}),
         ...(desc ? { description: desc } : {}),
         ...(state.tags.length ? { tags: state.tags } : {}),
@@ -1173,7 +1614,7 @@ function updateJob(id, patch) {
   saveJobs(loadJobs().map((j) => (j.id === id ? { ...j, ...patch } : j)));
   renderQueue();
 }
-const STATUS_TEXT = { queued: ["", "Line me"], running: ["run", "Chal raha hai"], done: ["done", "Ho gaya"], deferred: ["warn", "Quota: baad me"], failed: ["fail", "Fail"] };
+const STATUS_TEXT = { queued: ["", "Line me"], running: ["run", "Chal raha hai"], done: ["done", "Ho gaya"], deferred: ["warn", "Queue me (auto-retry)"], failed: ["fail", "Fail"] };
 function renderQueue() {
   const list = loadJobs();
   $("queueCard").classList.toggle("hidden", !list.length);
@@ -1224,40 +1665,53 @@ async function pollQueue() {
   }
 }
 
+const fmtIst = (iso) => `${new Date(iso).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" })} IST`;
 function finalStages(res, upload) {
-  const j = res.jobs?.[0] || {};
-  const runA = safeLink(res.run, "run ka log");
-  if (res.status === "failed" || j.state === "failed") {
+  const j = res?.jobs?.[0] || {};
+  const runA = res?.run ? safeLink(res.run, "run ka log") : "";
+  if (res?.status === "failed" || j.state === "failed") {
     const at = ["audio", "captions", "artwork", "render", "upload", "thumbnail"].includes(live.phase) ? live.phase : "render";
     const st = runningStages(at, "");
-    st[at] = ["fail", `${esc(j.error || "Fail hua")}: ${runA}`];
+    st[at] = ["fail", `${esc(j.error || "Fail hua")}${runA ? `: ${runA}` : ""}`];
     return st;
   }
   const st = runningStages("render", "");
-  st.render = ["done", "Video ban gayi"];
+  const isUpdate = j.state === "updated" || j.state === "QUEUED_YT_UPDATE" || (j.state === "QUEUED_THUMBNAIL_ONLY" && j.options?.mode === "update");
+  st.render = ["done", isUpdate ? "Skipped (Existing YouTube video)" : "Video ban gayi"];
   if (!upload) {
     st.live = CREATOR
       ? ["done", `<button class="btn-ghost" data-dl="video">Video download</button> <button class="btn-ghost" data-dl="thumbnail">Thumbnail</button> <button class="btn-ghost" data-dl="details">Details (title, tags)</button>`]
       : ["done", `${safeLink(res.run, "Artifacts → spectrum-renders")} (video, poster, thumbnail, details)`];
     return st;
   }
-  const ist = (iso) => `${new Date(iso).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" })} IST`;
   const onYt = j.onYoutube || j.youtubeUrl;
-  if (res.status === "deferred") {
-    const again = CREATOR
-      ? `YouTube quota khatam: ${esc(j.deferredUntil ? ist(j.deferredUntil) : "kal")} ke baad apne aap upload hoga`
-      : `YouTube quota khatam: ${esc(j.deferredUntil || "")} (UTC) ke baad ${runA} me Re-run karo`;
-    st.upload = onYt ? ["done", "Upload ho gaya"] : ["fail", again];
-    st.thumbnail = onYt ? ["fail", again] : ["", "Upload ke baad"];
+  const queued = res?.status === "deferred" || ["QUEUED_YT_LIMIT", "QUEUED_THUMBNAIL_ONLY", "QUEUED_YT_UPDATE"].includes(j.state);
+  if (queued) {
+    const sched = j.publishAt ? fmtIst(j.publishAt) : "";
+    const nextChk = j.deferredUntil ? ` · Next check: ${esc(fmtIst(j.deferredUntil))}` : "";
+    if (j.state === "QUEUED_YT_UPDATE") {
+      st.upload = ["wait", `Queue me hai — YouTube API limit reset hote hi videos.update auto-apply hoga${nextChk}`];
+      st.thumbnail = ["", "Waiting (Metadata update ke baad auto-set hoga)"];
+      st.live = ["", "Waiting (YouTube update ke baad link confirm hoga)"];
+    } else if (j.state === "QUEUED_THUMBNAIL_ONLY" || onYt) {
+      st.upload = ["done", isUpdate ? "Metadata update ho gaya (videos.update)" : "Upload ho gaya"];
+      st.thumbnail = ["wait", `Queue me hai — YouTube API limit reset hote hi thumbnail auto-set hoga${nextChk}`];
+      st.live = ["", sched ? `Waiting (Auto-confirm hoga: ${esc(sched)})` : "Waiting (Thumbnail ke baad confirm hoga)"];
+    } else {
+      st.render = ["done", "Video ban gayi (Queue me safe hai)"];
+      st.upload = ["wait", `Queue me hai — YouTube API limit reset hote hi auto-upload hoga${nextChk}`];
+      st.thumbnail = ["", "Waiting (Upload ke baad auto-set hoga)"];
+      st.live = ["", sched ? `Waiting (Auto-schedule hoga: ${esc(sched)})` : "Waiting (Upload ke baad auto-publish hoga)"];
+    }
     return st;
   }
-  st.upload = ["done", "Upload ho gaya"];
-  st.thumbnail = j.thumbnailSet ? ["done", "Lag gaya"] : ["fail", "Thumbnail nahi laga (channel verified hona chahiye)"];
+  st.upload = ["done", j.state === "updated" ? "Metadata update ho gaya (videos.update)" : "Upload ho gaya"];
+  st.thumbnail = j.thumbnailSet ? ["done", "Lag gaya"] : j.state === "updated" ? ["skip", "Naya thumbnail nahi diya (existing rakha)"] : ["fail", "Thumbnail nahi laga (channel verified hona chahiye)"];
   const later = j.publishAt && Date.parse(j.publishAt) > Date.now();
   st.live = j.youtubeUrl
     ? ["done", safeLink(j.youtubeUrl)]
     : later
-      ? ["done", `Scheduled: ${ist(j.publishAt)} pe live hoga · ${safeLink("https://studio.youtube.com/", "YouTube Studio")}`]
+      ? ["done", `Scheduled: ${fmtIst(j.publishAt)} pe live hoga · ${safeLink("https://studio.youtube.com/", "YouTube Studio")}`]
       : ["done", `Link public branch pe nahi rakha: ${safeLink("https://studio.youtube.com/", "YouTube Studio me dekho")}`];
   return st;
 }
@@ -1279,8 +1733,8 @@ function timeline(st, upload = $("upload").checked) {
   $("timeline").innerHTML = PHASES.map(([k, label, def]) => {
     const off = !upload && (k === "upload" || k === "thumbnail");
     const [cls, html] = st[k] || (off ? ["skip", "Upload band hai (sirf render)"] : ["", esc(def())]);
-    const mark = { done: "OK", run: "", fail: "!", skip: "–" }[cls] || "";
-    return `<div class="tl ${cls}"${cls === "run" ? ' aria-current="step"' : ""}><div class="dot">${mark}</div><div><div class="t">${label}</div><div class="d">${html}</div></div></div>`;
+    const mark = { done: "OK", run: "", wait: "⏳", fail: "!", skip: "–" }[cls] || "";
+    return `<div class="tl ${cls}"${cls === "run" || cls === "wait" ? ' aria-current="step"' : ""}><div class="dot">${mark}</div><div><div class="t">${label}</div><div class="d">${html}</div></div></div>`;
   }).join("");
 }
 const mmss = (ms) => {
@@ -1415,13 +1869,24 @@ async function trackCreator(id, since, upload) {
       creatorLinks(v);
       live.since = Date.parse(v.started_at || v.created_at) || live.since;
       const page = PAGE_STATUS[v.status] || "queued";
-      if (["done", "failed", "deferred"].includes(page)) {
+      if (["done", "failed"].includes(page)) {
         updateJob(id, { status: page });
         const st = finalStages(v.result, upload);
         timeline(st, upload);
         const failed = Object.values(st).some(([c]) => c === "fail");
         showProgress("live", 100, v.status === "cancelled" ? "Cancel hua" : failed ? "Ruk gaya: neeche dekho" : upload ? "Ho gaya" : "Video ban gayi", upload, failed ? "fail" : "done");
         break;
+      }
+      if (page === "deferred") {
+        const j0 = v.result?.jobs?.[0] || {};
+        updateJob(id, { status: "deferred" });
+        const st = finalStages(v.result || { status: "deferred", jobs: [{ state: "QUEUED_YT_LIMIT" }] }, upload);
+        timeline(st, upload);
+        const thumbOnly = j0.state === "QUEUED_THUMBNAIL_ONLY" || j0.onYoutube || j0.youtubeUrl;
+        showProgress(thumbOnly ? "thumbnail" : "upload", 0, "Queue me safe — YouTube API reset ka wait", upload, "wait");
+        $("trackMsg").textContent = "";
+        await sleep(document.hidden ? 30_000 : 15_000);
+        continue;
       }
       updateJob(id, { status: page, ...(page === "running" ? { pct: creatorPct(v) } : {}) });
       if (page === "queued") {
@@ -1478,9 +1943,20 @@ async function track(id, since, upload) {
       }
       if (!run || run.status === "completed" || tick % 4 === 0) res = await getResult(id);
       if (gen !== live.gen) return;
+      if (res && res.status === "deferred") {
+        const j0 = res.jobs?.[0] || {};
+        updateJob(id, { status: "deferred" });
+        const st = finalStages(res, upload);
+        timeline(st, upload);
+        const thumbOnly = j0.state === "QUEUED_THUMBNAIL_ONLY" || j0.onYoutube || j0.youtubeUrl;
+        showProgress(thumbOnly ? "thumbnail" : "upload", 0, "Queue me safe — YouTube API reset ka wait", upload, "wait");
+        $("trackMsg").textContent = "";
+        await new Promise((r) => setTimeout(r, document.hidden ? 30_000 : 15_000));
+        continue;
+      }
       const final = res && res.status !== "running";
       if (final) {
-        updateJob(id, { status: ["done", "failed", "deferred"].includes(res.status) ? res.status : "done" });
+        updateJob(id, { status: ["done", "failed"].includes(res.status) ? res.status : "done" });
         const st = finalStages(res, upload);
         timeline(st, upload);
         const failed = Object.values(st).some(([c]) => c === "fail");

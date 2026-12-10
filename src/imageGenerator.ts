@@ -113,9 +113,9 @@ export function posterPrompt(meta: GeneratedMetadata, ratio: AspectRatio): strin
 export function thumbnailBasePrompt(meta: GeneratedMetadata, ratio: AspectRatio): string {
   const space =
     ratio === "9:16"
-      ? "Vertical 9:16; bold focal subject in the lower half, clean darker negative space across the upper-middle for a headline added later."
-      : "Wide 16:9; bold focal subject on the right half, clean darker negative space on the left half for a headline added later.";
-  return `YouTube thumbnail background, very high contrast, saturated, dramatic rim light, simple readable shapes at small size. ${meta.visualDirection}\n${space}\n${NO_TEXT}`;
+      ? "Vertical 9:16; Rule of 3 Elements ONLY: 1 expressive focal subject/face in the upper half with clear emotion and direct gaze, 1 clean dark high-contrast background, and clean dark negative space across the lower-middle band for 2-4 words of bold yellow/white text added later."
+      : "Wide 16:9; Rule of 3 Elements ONLY: 1 expressive focal subject/face on the right half with clear emotion and direct gaze, 1 clean dark high-contrast background, and clean dark negative space on the left half for 2-4 words of bold yellow/white text added later.";
+  return `High-CTR YouTube thumbnail background, very high contrast, saturated colours, dramatic golden rim light, zero clutter, readable shapes at 10% mobile zoom-out. ${meta.visualDirection}\n${space}\n${NO_TEXT}`;
 }
 
 export class ImageGenerator {

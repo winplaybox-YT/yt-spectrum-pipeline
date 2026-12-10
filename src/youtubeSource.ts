@@ -3,7 +3,7 @@ import type { Config } from "./config.js";
 import { isoDurationToSeconds } from "./lib/time.js";
 import { fetchWithTimeout } from "./lib/http.js";
 import { PermanentError } from "./lib/retry.js";
-import type { SourceMetadata } from "./types.js";
+import type { InspectedYouTubeVideo, SourceMetadata } from "./types.js";
 import { youtubeOAuthClient } from "./youtubeAuth.js";
 
 export type SourceRef =
@@ -74,6 +74,16 @@ export class YouTubeSource {
     const meta = toMetadata(item);
     meta.isShort = shortUrlHint || (await isShort(videoId, meta.durationSec));
     return meta;
+  }
+
+  /** Single 1-unit videos.list lookup returning snippet, status, statistics, and contentDetails. */
+  async inspectVideo(videoId: string): Promise<InspectedYouTubeVideo> {
+    const res = await this.yt.videos.list({ part: ["snippet", "status", "statistics", "contentDetails"], id: [videoId] });
+    const item = res.data.items?.[0];
+    if (!item) {
+      return { videoId, url: `https://youtu.be/${videoId}`, exists: false, title: "", description: "", tags: [] };
+    }
+    return toInspectedVideo(item);
   }
 
   async resolveChannelId(ref: Extract<SourceRef, { kind: "channel" }>): Promise<string> {
@@ -163,6 +173,43 @@ export function videoUrl(id: string, short: boolean): string {
   return short ? `https://www.youtube.com/shorts/${id}` : `https://www.youtube.com/watch?v=${id}`;
 }
 
+function bestThumbnail(thumbs: youtube_v3.Schema$ThumbnailDetails | undefined): string | undefined {
+  return thumbs?.maxres?.url ?? thumbs?.standard?.url ?? thumbs?.high?.url ?? thumbs?.medium?.url ?? thumbs?.default?.url ?? undefined;
+}
+
+export function toInspectedVideo(item: youtube_v3.Schema$Video, ownedChannelId?: string): InspectedYouTubeVideo {
+  const id = item.id as string;
+  const thumbs = item.snippet?.thumbnails;
+  const durationSec = isoDurationToSeconds(item.contentDetails?.duration);
+  const channelId = item.snippet?.channelId ?? undefined;
+  return {
+    videoId: id,
+    url: `https://youtu.be/${id}`,
+    exists: true,
+    ...(ownedChannelId && channelId ? { ownedByChannel: ownedChannelId === channelId } : {}),
+    channelId,
+    channelTitle: item.snippet?.channelTitle ?? undefined,
+    title: item.snippet?.title ?? "",
+    description: item.snippet?.description ?? "",
+    tags: item.snippet?.tags ?? [],
+    categoryId: item.snippet?.categoryId ?? undefined,
+    privacyStatus: item.status?.privacyStatus ?? undefined,
+    publishAt: item.status?.publishAt ?? undefined,
+    publishedAt: item.snippet?.publishedAt ?? undefined,
+    durationSec,
+    isShort: durationSec !== undefined && durationSec <= 60,
+    thumbnailUrl: bestThumbnail(thumbs),
+    thumbnails: thumbs as InspectedYouTubeVideo["thumbnails"],
+    statistics: item.statistics
+      ? {
+          viewCount: item.statistics.viewCount ?? undefined,
+          likeCount: item.statistics.likeCount ?? undefined,
+          commentCount: item.statistics.commentCount ?? undefined,
+        }
+      : undefined,
+  };
+}
+
 function toMetadata(item: youtube_v3.Schema$Video): SourceMetadata {
   const id = item.id as string;
   const thumbs = item.snippet?.thumbnails;
@@ -175,7 +222,7 @@ function toMetadata(item: youtube_v3.Schema$Video): SourceMetadata {
     channelTitle: item.snippet?.channelTitle ?? undefined,
     durationSec: isoDurationToSeconds(item.contentDetails?.duration),
     language: item.snippet?.defaultAudioLanguage ?? item.snippet?.defaultLanguage ?? undefined,
-    thumbnailUrl: thumbs?.maxres?.url ?? thumbs?.high?.url ?? thumbs?.medium?.url ?? undefined,
+    thumbnailUrl: bestThumbnail(thumbs),
   };
 }
 

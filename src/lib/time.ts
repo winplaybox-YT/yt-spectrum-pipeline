@@ -24,8 +24,37 @@ export function parseInterval(input: string): number {
 }
 
 /** YouTube rejects publishAt values that are not in the future; scheduling must leave a margin. */
-export function isFutureSchedule(iso: string | undefined, marginMs = 10 * 60_000, now = Date.now()): boolean {
+export function isFutureSchedule(iso: string | undefined, marginMs = 15 * 60_000, now = Date.now()): boolean {
   return !!iso && Date.parse(iso) > now + marginMs;
+}
+
+export interface ScheduleFallbackResult {
+  publishAt?: string;
+  rescheduled: boolean;
+  reason?: "past_or_too_close";
+}
+
+/**
+ * Prevent YouTube `invalidPublishAt` errors after deferred quota/API recovery:
+ * if `publishAt` is still >= 15 minutes ahead, keep it verbatim; otherwise reschedule to
+ * `now + 15 minutes` (or publish immediately when `mode === "immediate"`).
+ */
+export function resolveScheduleFallback(
+  publishAt: string | undefined,
+  mode: "reschedule" | "immediate" = "reschedule",
+  now = Date.now(),
+  bufferMs = 15 * 60_000,
+): ScheduleFallbackResult {
+  if (!publishAt) return { publishAt: undefined, rescheduled: false };
+  const target = Date.parse(publishAt);
+  if (Number.isFinite(target) && target >= now + bufferMs) {
+    return { publishAt, rescheduled: false };
+  }
+  if (mode === "immediate") {
+    return { publishAt: undefined, rescheduled: true, reason: "past_or_too_close" };
+  }
+  const next = new Date(now + bufferMs).toISOString().replace(/\.\d{3}Z$/, "Z");
+  return { publishAt: next, rescheduled: true, reason: "past_or_too_close" };
 }
 
 /** ISO 8601 duration (PT1H2M3S) to seconds. */

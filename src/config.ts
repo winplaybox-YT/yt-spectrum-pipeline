@@ -36,6 +36,8 @@ const schema = z.object({
   YT_IMMEDIATE_PRIVACY: z.enum(["public", "unlisted", "private"]).default("public"),
   YT_MADE_FOR_KIDS: bool.default("false"),
   YT_NOTIFY_SUBSCRIBERS: bool.default("true"),
+  YT_PAST_SCHEDULE_MODE: z.enum(["reschedule", "immediate"]).default("reschedule"),
+  YT_RECOVERY_INTERVAL_MS: int(15 * 60_000),
   MAX_UPLOADS_PER_DAY: int(6),
 
   // Text generation

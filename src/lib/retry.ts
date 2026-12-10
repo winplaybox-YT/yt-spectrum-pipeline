@@ -12,7 +12,7 @@ export class HttpError extends Error {
 export class PermanentError extends Error {}
 
 export function isRetryable(err: unknown): boolean {
-  if (err instanceof PermanentError) return false;
+  if (err instanceof PermanentError || (err as { nonRetryable?: boolean })?.nonRetryable) return false;
   if (err instanceof HttpError) return err.status === 408 || err.status === 425 || err.status === 429 || err.status >= 500;
   const status = (err as { code?: unknown; status?: unknown })?.status ?? (err as { code?: unknown })?.code;
   if (typeof status === "number") return status === 429 || status >= 500;

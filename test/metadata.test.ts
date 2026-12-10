@@ -139,3 +139,35 @@ describe("AI reply types", () => {
     expect(() => normalizeMetadata(raw, src, "16:9", cfg)).not.toThrow();
   });
 });
+
+describe("SEO & deity prompt improvements", () => {
+  it("recognizes Mahakal and other devotional keywords as Lord Shiva", async () => {
+    const { findDeity } = await import("../src/deities.js");
+    expect(findDeity("संपूर्ण महाकाल चालीसा लिरिक्स | Mahakal Chalisa")?.en).toBe("Lord Shiva");
+    expect(findDeity("Bholenath Bhajan")?.en).toBe("Lord Shiva");
+    expect(findDeity("Maa Gayatri Mantra")?.en).toBe("Maa Gayatri");
+  });
+
+  it("includes video transcript/lyrics and 100/100 SEO rules in buildPrompt", async () => {
+    const { buildPrompt, slugifyKeyword } = await import("../src/metadataGenerator.js");
+    const prompt = buildPrompt(src, "9:16", { CHANNEL_NAME: "WinPlayBox", CHANNEL_CONTEXT: "", CONTENT_LANGUAGE: "hi", CTA_TEXT: "", CTA_LINKS: "" }, "जय महाकाल जय महाकाल अकाल मृत्यु वो मरे");
+    expect(prompt).toContain("Actual video audio transcript / lyrics:");
+    expect(prompt).toContain("जय महाकाल");
+    expect(prompt).toContain("50-60 characters");
+    expect(prompt).toContain("350-450 characters");
+    expect(prompt).toContain("Rule of 3 Elements");
+    expect(slugifyKeyword("Mahakal Chalisa Lyrics #Shorts")).toBe("mahakal-chalisa-lyrics");
+  });
+
+  it("keeps mainKeyword at tags[0] when returned by AI", () => {
+    const m = normalizeMetadata(
+      { mainKeyword: "mahakal chalisa lyrics", title: "Mahakal Chalisa Lyrics | अकाल मृत्यु से रक्षा #Shorts", tags: ["lord shiva bhajan"] },
+      src,
+      "9:16",
+      cfg,
+    );
+    expect(m.mainKeyword).toBe("mahakal chalisa lyrics");
+    expect(m.tags[0]).toBe("mahakal chalisa lyrics");
+    expect(m.title.startsWith("Mahakal Chalisa Lyrics")).toBe(true);
+  });
+});

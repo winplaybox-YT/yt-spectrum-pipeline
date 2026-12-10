@@ -8,13 +8,15 @@ export interface JobOptions {
   upload: boolean;
   audioFile?: string;
   title?: string;
+  mode?: "repurpose" | "update";
   studio?: StudioOptions;
 }
 
 export type StoredJob = Job & { options: JobOptions; deferredUntil?: string; lastError?: string };
 
-export function idempotencyKey(videoId: string, ratio: AspectRatio): string {
-  return crypto.createHash("sha256").update(`${videoId}|${ratio}`).digest("hex");
+export function idempotencyKey(videoId: string, ratio: AspectRatio, kind: "repurpose" | "update" = "repurpose"): string {
+  const raw = kind === "update" ? `update|${videoId}|${ratio}` : `${videoId}|${ratio}`;
+  return crypto.createHash("sha256").update(raw).digest("hex");
 }
 
 /** One JSON file per job under DATA_DIR/jobs; the id is derived from the idempotency key. */
@@ -47,8 +49,8 @@ export class JobStore {
   }
 
   /** Returns the existing job for the same source+ratio instead of creating a duplicate. */
-  createOrGet(input: { videoId: string; sourceUrl: string; ratio: AspectRatio; publishAt?: string; options: JobOptions }): { job: StoredJob; created: boolean } {
-    const key = idempotencyKey(input.videoId, input.ratio);
+  createOrGet(input: { videoId: string; sourceUrl: string; ratio: AspectRatio; publishAt?: string; options: JobOptions; kind?: "repurpose" | "update" }): { job: StoredJob; created: boolean } {
+    const key = idempotencyKey(input.videoId, input.ratio, input.kind ?? input.options.mode ?? "repurpose");
     const id = key.slice(0, 16);
     const existing = this.get(id);
     if (existing) return { job: existing, created: false };

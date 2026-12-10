@@ -1,7 +1,20 @@
 export type AspectRatio = "16:9" | "9:16";
 export type RatioOption = AspectRatio | "auto";
 
-export const JOB_STATES = ["pending", "audio_ready", "assets_generated", "rendered", "uploaded", "scheduled", "published", "failed"] as const;
+export const JOB_STATES = [
+  "pending",
+  "audio_ready",
+  "assets_generated",
+  "rendered",
+  "QUEUED_YT_LIMIT",
+  "QUEUED_THUMBNAIL_ONLY",
+  "QUEUED_YT_UPDATE",
+  "uploaded",
+  "scheduled",
+  "published",
+  "updated",
+  "failed",
+] as const;
 export type JobState = (typeof JOB_STATES)[number];
 
 export interface SourceMetadata {
@@ -18,6 +31,7 @@ export interface SourceMetadata {
 }
 
 export interface GeneratedMetadata {
+  mainKeyword?: string;
   title: string;
   description: string;
   tags: string[];
@@ -58,6 +72,41 @@ export interface JobAttempt {
   error: string;
 }
 
+export interface InspectedYouTubeVideo {
+  videoId: string;
+  url: string;
+  exists: boolean;
+  ownedByChannel?: boolean;
+  channelId?: string;
+  channelTitle?: string;
+  title: string;
+  description: string;
+  tags: string[];
+  categoryId?: string;
+  privacyStatus?: string;
+  publishAt?: string;
+  publishedAt?: string;
+  durationSec?: number;
+  isShort?: boolean;
+  thumbnailUrl?: string;
+  thumbnails?: Record<string, { url?: string; width?: number; height?: number }>;
+  statistics?: { viewCount?: string; likeCount?: string; commentCount?: string };
+}
+
+export interface VideoUpdatePayload {
+  videoId: string;
+  title: string;
+  description: string;
+  tags: string[];
+  categoryId?: string;
+  announcement?: string;
+  metadataUpdated?: boolean;
+  generateThumbnail?: boolean;
+  thumbnailHeadline?: string;
+  visualDirection?: string;
+  thumbnailBaseUrl?: string;
+}
+
 export interface Job {
   id: string;
   idempotencyKey: string;
@@ -68,6 +117,7 @@ export interface Job {
   failedStage?: JobState;
   source?: SourceMetadata;
   metadata?: GeneratedMetadata;
+  update?: VideoUpdatePayload;
   assets: JobAssets;
   audioDurationSec?: number;
   youtubeVideoId?: string;
@@ -116,6 +166,13 @@ export type Privacy = "public" | "unlisted" | "private";
 export interface StudioOptions {
   /** Studio request id (folder on the spectrum-uploads branch). */
   request?: string;
+  mode?: "repurpose" | "update";
+  videoId?: string;
+  announcement?: string;
+  categoryId?: string;
+  generateThumbnail?: boolean;
+  thumbnailHeadline?: string;
+  thumbnailBaseUrl?: string;
   title?: string;
   description?: string;
   tags?: string[];

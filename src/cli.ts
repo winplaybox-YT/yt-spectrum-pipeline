@@ -26,9 +26,12 @@ const HELP = `yt-spectrum-pipeline
       --studio dir               Song to Short Studio request folder (request.json + optional poster/thumbnail image)
       --schedule auto            next free daily slot (08:00 / 13:00 / 19:30 in --tz, after the latest scheduled video)
   list <channel-url>  Preview what a channel expands to (no jobs created)
+  inspect <video-url> Inspect an existing YouTube video (1 quota unit)
+  update <video-url>  Update an existing YouTube video's metadata/thumbnail (no video re-upload)
   status [jobId]      Show jobs
   retry <jobId>       Re-run a failed job from its failed stage
-  worker              Keep processing queued/deferred jobs (quota resumes next day)
+  recover             Check YouTube API health (channels.list) and resume QUEUED_YT_LIMIT / QUEUED_THUMBNAIL_ONLY / QUEUED_YT_UPDATE jobs
+  worker              Keep processing queued/deferred jobs (15-min API health recovery + drain)
   serve               HTTP API + webhook (API_TOKEN / WEBHOOK_SECRET) with a background worker
   auth                One-time YouTube OAuth consent; prints YT_REFRESH_TOKEN
   time "<local>"      Show the UTC ISO value a schedule converts to`;
@@ -47,6 +50,10 @@ async function main() {
       "no-upload": { type: "boolean" },
       "audio-file": { type: "string" },
       title: { type: "string" },
+      description: { type: "string" },
+      tags: { type: "string" },
+      announcement: { type: "string" },
+      thumbnail: { type: "string" },
       studio: { type: "string" },
       help: { type: "boolean", short: "h" },
     },
@@ -100,6 +107,39 @@ async function main() {
       console.log(`${items.filter((i) => !i.isShort).length} videos, ${items.filter((i) => i.isShort).length} shorts`);
       return;
     }
+    case "inspect": {
+      const orch = new PipelineOrchestrator(cfg, logger);
+      const info = await orch.inspectYouTubeVideo(args[0] ?? "");
+      console.log(JSON.stringify(info, null, 2));
+      if (!info.exists) process.exitCode = 1;
+      return;
+    }
+    case "update": {
+      const orch = new PipelineOrchestrator(cfg, logger);
+      const target = args[0] ?? "";
+      let title = values.title;
+      let description = values.description ?? "";
+      let tags = values.tags ? values.tags.split(",").map((s) => s.trim()).filter(Boolean) : [];
+      if (values.announcement && !title) {
+        const reopt = await orch.reoptimizeVideo({ url: target, announcement: values.announcement, ratio: (values.ratio as EnqueueRequest["ratio"]) ?? "auto" });
+        title = reopt.suggested.title;
+        description = description || reopt.suggested.description;
+        if (!tags.length) tags = reopt.suggested.tags;
+      }
+      if (!title) throw new Error("update: pass --title or --announcement");
+      const prepared = await orch.prepareUpdate({
+        url: target,
+        ratio: values.ratio === "16:9" || values.ratio === "9:16" ? values.ratio : undefined,
+        title,
+        description,
+        tags,
+        announcement: values.announcement,
+        thumbnailFile: values.thumbnail ? path.resolve(values.thumbnail) : undefined,
+      });
+      const job = await orch.runJob(prepared.id);
+      console.log(JSON.stringify({ id: job.id, state: job.state, youtube: job.youtubeUrl, thumbnailSet: job.thumbnailSet, deferredUntil: job.deferredUntil, error: job.lastError }, null, 2));
+      return;
+    }
     case "status": {
       const orch = new PipelineOrchestrator(cfg, logger);
       if (args[0]) return console.log(JSON.stringify(orch.store.get(args[0]) ?? null, null, 2));
@@ -111,6 +151,12 @@ async function main() {
       orch.retry(args[0] ?? "");
       const job = await orch.runJob(args[0] ?? "");
       console.log(JSON.stringify({ id: job.id, state: job.state, youtube: job.youtubeUrl, error: job.lastError }, null, 2));
+      return;
+    }
+    case "recover": {
+      const orch = new PipelineOrchestrator(cfg, logger);
+      const res = await orch.recoverQueuedUploads(Date.now(), true);
+      console.log(JSON.stringify({ checked: res.checked, healthy: res.healthy, nextCheckAt: res.nextCheckAt, processed: res.processed.map((j) => ({ id: j.id, state: j.state, youtube: j.youtubeUrl, deferredUntil: j.deferredUntil, error: j.lastError })) }, null, 2));
       return;
     }
     case "worker":

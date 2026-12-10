@@ -58,7 +58,7 @@
         <div class="field">
           <div class="label">Mujhe isme se kya chahiye</div>
           <div class="opts pills" id="want" data-kind="teal">
-            <button data-v="audio">Sirf audio</button><button data-v="video">Video + audio</button><button data-v="lyrics" class="on">Lyrics video</button><button data-v="details">YT details</button>
+            <button data-v="audio">Sirf audio</button><button data-v="video">Video + audio</button><button data-v="lyrics" class="on">Lyrics video</button><button data-v="details">YT details</button><button data-v="update">Update existing</button>
           </div>
         </div>
         <div class="field">
@@ -74,9 +74,14 @@
           </div>
         </div>
         <label class="checkline"><input type="checkbox" id="rights" /><span>Is content ke rights mere paas hain. Credit ya channel naam hataane ke liye nahi, sirf apne use ke liye.</span></label>
-        <div><button class="btn-primary lg" data-go="2">Next: Images</button></div>
+        <div class="row"><button class="btn-primary lg" id="step1Next" data-go="2">Next: Images</button><button class="btn-ghost hidden" id="goUpdateNow">Re-optimize / Update Existing Video →</button></div>
       </div>
       <div class="col-side">
+        <div class="card hidden" id="ytStatusCard">
+          <div class="between"><div class="card-title">YouTube Status</div><span id="ytBadge" class="yt-badge"></span></div>
+          <div id="ytMetaRows" class="kv"></div>
+          <button class="btn-primary sm full hidden" id="jumpUpdateBtn">Re-optimize / Update Existing Video →</button>
+        </div>
         <div class="card">
           <div class="card-title">URL check ke baad</div>
           <div id="outputs" class="kv"></div>
@@ -85,6 +90,12 @@
           <div class="card-sub">Preview card</div>
           <div class="preview-row"><div id="srcThumb" class="thumb-ph"></div><div id="srcText" class="small muted">Title, channel aur format URL check hote hi yahan aayenge.</div></div>
         </div>
+        <details class="card settings-box">
+          <summary class="card-sub">YouTube Lookup & Direct Update API (1-unit check)</summary>
+          <div class="field g6"><label class="label xs muted" for="papiUrl">Pipeline Server URL (optional)</label><input id="papiUrl" class="input sm" type="text" placeholder="http://localhost:8787" /></div>
+          <div class="field g6"><label class="label xs muted" for="papiToken">API Token (Bearer)</label><input id="papiToken" class="input sm" type="password" placeholder="API_TOKEN" autocomplete="off" /></div>
+          <div class="field g6"><label class="label xs muted" for="ytApiKey">YouTube Data API Key (optional, 1-unit lookup)</label><input id="ytApiKey" class="input sm" type="password" placeholder="AIza..." autocomplete="off" /></div>
+        </details>
       </div>
     </div>
   </main>
@@ -177,8 +188,32 @@
   <main class="view" data-view="4">
     <div class="wrap">
       <div class="eyebrow">STEP 4 OF 5</div>
-      <h1 class="h-lg">YouTube details</h1>
-      <p class="lead sm">Workflow draft banayega. Yahan edit karo ya Auto chhod do. Jo khaali rahega wo AI (ya template) bharega.</p>
+      <h1 class="h-lg" id="step4Title">YouTube details</h1>
+      <p class="lead sm" id="step4Lead">Workflow draft banayega. Yahan edit karo ya Auto chhod do. Jo khaali rahega wo AI (ya template) bharega.</p>
+      <div id="updateWorkspace" class="cmp-grid hidden">
+        <div class="card cur-box">
+          <div class="between"><div class="card-title">Current on YouTube</div><span id="curStatusBadge" class="yt-badge ok"></span></div>
+          <div class="cur-thumb-wrap"><img id="curThumb" class="cur-thumb" alt="Current thumbnail" /></div>
+          <div class="row">
+            <button class="btn-ghost" id="dlCurThumb" type="button">Download thumbnail</button>
+            <button class="btn-ghost" id="useCurThumb" type="button">Use as Poster/Thumb Base</button>
+            <button class="btn-ghost" data-go="2" type="button">Step 2: Regenerate Image</button>
+          </div>
+          <div class="field g6"><div class="label xs muted">Current Title</div><div id="curTitle" class="small"></div></div>
+          <div class="field g6"><div class="label xs muted">Publish / Schedule</div><div id="curSchedule" class="small"></div></div>
+          <div class="field g6"><div class="label xs muted">Current Tags</div><div id="curTags" class="tagchips"></div></div>
+          <div class="field g6"><div class="label xs muted">Current Description</div><div id="curDesc" class="cur-desc small muted"></div></div>
+        </div>
+        <div class="card">
+          <div class="card-title">New Announcement / Re-Optimization</div>
+          <div class="field g8">
+            <label for="announcementInput" class="label">New Announcement / Hook</label>
+            <div class="row"><input id="announcementInput" class="input" type="text" placeholder="e.g. New release date announcement / Mahashivratri special update" /><button id="reoptBtn" class="btn-primary sm" type="button">AI Re-optimize</button></div>
+            <div id="reoptMsg" class="msg"></div>
+          </div>
+          <label class="checkline"><input type="checkbox" id="regenThumb" /><span>Is announcement ke hisaab se naya thumbnail generate karo (upload nahi kiya ho toh)</span></label>
+        </div>
+      </div>
       <div class="split tight">
         <div class="col-main g22">
           <div class="field g10"><div class="label">Title (ek chuno)</div><div id="titles" class="radios"></div><input id="title" class="input" maxlength="100" placeholder="Apna title likho (khaali = Auto)" /></div>
@@ -188,12 +223,14 @@
         <div class="col-side">
           <div class="card"><div class="card-title">Pre-publish check</div><div id="checks" class="checks"></div></div>
           <div class="card kv2">
-            <div><span class="muted">Category</span><span>Music</span></div>
+            <div><span class="muted">Category</span><span id="catLabel">Music</span></div>
             <div><span class="muted">Language</span><span id="lang">Audio se auto</span></div>
             <div><span class="muted">Made for kids</span><span>No</span></div>
             <div><span class="muted">AI visuals disclosure</span><button id="aiDisclosure" class="mini"></button></div>
           </div>
-          <button class="btn-primary lg full" data-go="5">Approve and go to publish</button>
+          <button class="btn-primary lg full hidden" id="updateYtBtn" type="button">Update Existing YouTube Video</button>
+          <p id="updateMsg" class="msg"></p>
+          <button class="btn-primary lg full" id="approveGoBtn" data-go="5">Approve and go to publish</button>
         </div>
       </div>
     </div>

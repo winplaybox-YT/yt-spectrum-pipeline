@@ -21,6 +21,13 @@ const HEX = z.string().regex(/^#[0-9a-fA-F]{6}$/, "expected a #rrggbb colour");
 /** request.json written by the Song to Short Studio page (docs/) next to the optional poster/thumbnail uploads. */
 const RequestSchema = z.object({
   url: z.string().url(),
+  mode: z.enum(["repurpose", "update"]).optional(),
+  videoId: z.string().max(32).optional(),
+  announcement: z.string().max(1000).optional(),
+  categoryId: z.string().max(16).optional(),
+  generateThumbnail: z.boolean().optional(),
+  thumbnailHeadline: z.string().max(120).optional(),
+  thumbnailBaseUrl: z.string().url().optional(),
   ratio: z.enum(["auto", "16:9", "9:16"]).default("auto"),
   title: z.string().max(100).optional(),
   description: z.string().max(5000).optional(),
@@ -69,6 +76,13 @@ export function loadStudioRequest(dir: string): StudioRequest {
     thumbnailFile,
     options: {
       request: path.basename(path.resolve(dir)),
+      mode: raw.mode,
+      videoId: blank(raw.videoId),
+      announcement: blank(raw.announcement),
+      categoryId: blank(raw.categoryId),
+      generateThumbnail: raw.generateThumbnail,
+      thumbnailHeadline: blank(raw.thumbnailHeadline),
+      thumbnailBaseUrl: blank(raw.thumbnailBaseUrl),
       title: blank(raw.title),
       description: blank(raw.description),
       tags: tags?.length ? tags : undefined,
