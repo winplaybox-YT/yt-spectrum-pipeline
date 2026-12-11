@@ -1,0 +1,38 @@
+{
+  "url": "https://www.youtube.com/shorts/SfidzfjyxTc",
+  "ratio": "auto",
+  "channelName": "DIGITAL IMMORTALS",
+  "showChannelBrand": true,
+  "thumbnailHeadline": "जय हनुमान",
+  "thumbnailSubtitle": "जय हनुमान · दिव्य एवं पावन स्तोत्र",
+  "thumbnailBadge": "संपूर्ण पाठ एवं शुभ फल",
+  "thumbnailBenefits": [
+    "भय से मुक्ति",
+    "बल एवं साहस",
+    "संकट नाश",
+    "सुख एवं शांति"
+  ],
+  "spectrumStyle": "mirror",
+  "spectrumPosition": "bottom",
+  "spectrumSize": "l",
+  "spectrumDensity": "medium",
+  "captionStyle": "karaoke",
+  "captionSize": "m",
+  "captionPlacement": "below",
+  "captions": true,
+  "privacy": "public",
+  "autoContrast": true,
+  "aiDisclosure": false,
+  "owner": "myself",
+  "want": "lyrics",
+  "by": "Winplaybox",
+  "queue": {
+    "channel": "DIGITAL_IMMORTALS",
+    "inputs": {
+      "url": "https://www.youtube.com/shorts/SfidzfjyxTc",
+      "upload": "true",
+      "schedule": "2026-12-15 07:30",
+      "ratio": "auto"
+    }
+  }
+}
