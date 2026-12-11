@@ -1,0 +1,38 @@
+{
+  "url": "https://www.youtube.com/shorts/IqUADTs9gYg",
+  "ratio": "auto",
+  "channelName": "DIGITAL IMMORTALS",
+  "showChannelBrand": true,
+  "thumbnailHeadline": "म बगल म ख अष ट त तर शतन म",
+  "thumbnailSubtitle": "म बगल म ख अष ट त तर शतन म · दिव्य एवं पावन स्तोत्र",
+  "thumbnailBadge": "संपूर्ण पाठ एवं शुभ फल",
+  "thumbnailBenefits": [
+    "सकारात्मक ऊर्जा",
+    "मन की शांति",
+    "दिव्य कृपा",
+    "सुख समृद्धि"
+  ],
+  "spectrumStyle": "mirror",
+  "spectrumPosition": "bottom",
+  "spectrumSize": "l",
+  "spectrumDensity": "medium",
+  "captionStyle": "karaoke",
+  "captionSize": "l",
+  "captionPlacement": "below",
+  "captions": true,
+  "privacy": "public",
+  "autoContrast": true,
+  "aiDisclosure": false,
+  "owner": "myself",
+  "want": "lyrics",
+  "by": "Winplaybox",
+  "queue": {
+    "channel": "DIGITAL_IMMORTALS",
+    "inputs": {
+      "url": "https://www.youtube.com/shorts/IqUADTs9gYg",
+      "upload": "true",
+      "schedule": "2026-12-18 07:00",
+      "ratio": "auto"
+    }
+  }
+}
