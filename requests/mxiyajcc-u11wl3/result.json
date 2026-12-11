@@ -1,7 +1,15 @@
 {
-  "status": "running",
+  "status": "failed",
   "upload": true,
   "run": "https://github.com/winplaybox-YT/yt-spectrum-pipeline/actions/runs/48781027993",
-  "updatedAt": "2026-12-11T12:18:01.766Z",
-  "jobs": []
+  "updatedAt": "2026-12-11T12:26:39.995Z",
+  "jobs": [
+    {
+      "state": "failed",
+      "ratio": "9:16",
+      "title": "https://www.youtube.com/shorts/SVON1PyFYz4",
+      "publishAt": "2026-12-18T07:30:00Z",
+      "error": "OVD worker /download: HTTP 502 download failed"
+    }
+  ]
 }
