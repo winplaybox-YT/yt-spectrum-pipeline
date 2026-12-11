@@ -1,0 +1,16 @@
+{
+  "assets": {},
+  "attempts": [],
+  "options": {
+    "upload": true
+  },
+  "id": "02f2e1ca7a6cca9f",
+  "idempotencyKey": "02f2e1ca7a6cca9f12bd32b40e75a9c45ba97b415e560d6ecf0e5ea824e9c367",
+  "sourceUrl": "https://www.youtube.com/shorts/LxwE9pzYIt4",
+  "ratio": "9:16",
+  "publishAt": "2026-12-19T13:30:00Z",
+  "state": "QUEUED_YT_LIMIT",
+  "deferredUntil": "2026-12-12T08:05:00.000Z",
+  "createdAt": "2026-12-11T13:50:30.110Z",
+  "updatedAt": "2026-12-11T14:01:31.223Z"
+}
