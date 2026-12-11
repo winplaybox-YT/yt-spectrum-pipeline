@@ -1,7 +1,15 @@
 {
-  "status": "running",
+  "status": "deferred",
   "upload": true,
   "run": "https://github.com/winplaybox-YT/yt-spectrum-pipeline/actions/runs/48790691426",
-  "updatedAt": "2026-12-11T13:18:26.120Z",
-  "jobs": []
+  "updatedAt": "2026-12-11T13:38:42.790Z",
+  "jobs": [
+    {
+      "state": "QUEUED_YT_LIMIT",
+      "ratio": "9:16",
+      "title": "shani vajra panjar kavach सुन मिटेंगे सारे कष्ट #Shorts",
+      "publishAt": "2026-12-19T01:30:00Z",
+      "deferredUntil": "2026-12-12T08:05:00.000Z"
+    }
+  ]
 }
