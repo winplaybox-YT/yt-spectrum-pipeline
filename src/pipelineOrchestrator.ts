@@ -35,13 +35,14 @@ export function applyStudioMetadata(meta: GeneratedMetadata, studio?: StudioOpti
   };
 }
 
-const USER_IMAGE = /^user-(poster|thumbnail)\.(jpe?g|png|webp)$/i;
+const USER_IMAGE = /^user-(poster|thumbnail|logo)\.(jpe?g|png|webp)$/i;
 
 export interface StudioInput {
   options: StudioOptions;
-  /** The user's own images; each one replaces the generated poster / thumbnail. */
+  /** The user's own images; each one replaces the generated poster / thumbnail / logo. */
   posterFile?: string;
   thumbnailFile?: string;
+  logoFile?: string;
 }
 
 export interface EnqueueRequest {
@@ -112,6 +113,47 @@ export class PipelineOrchestrator {
       return new YouTubeSource(this.cfg).inspectVideo(ref.videoId);
     }
     throw new PermanentError("Set YOUTUBE_API_KEY or YouTube OAuth credentials to inspect videos");
+  }
+
+  /** Find any prior Studio/pipeline jobs that used this YouTube videoId as source or uploaded target. */
+  findStudioHistory(videoId: string): Array<{
+    id: string;
+    ratio: AspectRatio;
+    state: JobState;
+    mode: "repurpose" | "update";
+    sourceUrl: string;
+    youtubeVideoId?: string;
+    youtubeUrl?: string;
+    publishAt?: string;
+    title?: string;
+    createdAt: string;
+    updatedAt: string;
+  }> {
+    const id9 = idempotencyKey(videoId, "9:16").slice(0, 16);
+    const id16 = idempotencyKey(videoId, "16:9").slice(0, 16);
+    return this.store
+      .list()
+      .filter(
+        (j) =>
+          j.id === id9 ||
+          j.id === id16 ||
+          j.source?.videoId === videoId ||
+          j.youtubeVideoId === videoId ||
+          j.sourceUrl.includes(videoId),
+      )
+      .map((j) => ({
+        id: j.id,
+        ratio: j.ratio,
+        state: j.state,
+        mode: j.options.mode ?? "repurpose",
+        sourceUrl: j.sourceUrl,
+        youtubeVideoId: j.youtubeVideoId,
+        youtubeUrl: j.youtubeUrl,
+        publishAt: j.publishAt,
+        title: j.metadata?.title ?? j.source?.title ?? j.options.title,
+        createdAt: j.createdAt,
+        updatedAt: j.updatedAt,
+      }));
   }
 
   /** Generate 100/100 SEO Title, Description, Tags & Thumbnail headline for an existing video + new announcement. */
@@ -361,14 +403,15 @@ export class PipelineOrchestrator {
     for (const f of fs.readdirSync(dir)) if (USER_IMAGE.test(f)) fs.rmSync(path.join(dir, f), { force: true });
     if (studio.posterFile) fs.copyFileSync(studio.posterFile, path.join(dir, `user-poster${path.extname(studio.posterFile).toLowerCase()}`));
     if (studio.thumbnailFile) fs.copyFileSync(studio.thumbnailFile, path.join(dir, `user-thumbnail${path.extname(studio.thumbnailFile).toLowerCase()}`));
+    if (studio.logoFile) fs.copyFileSync(studio.logoFile, path.join(dir, `user-logo${path.extname(studio.logoFile).toLowerCase()}`));
     for (const f of ["poster.jpg", "poster-credit.txt", "thumbnail-base.jpg", "thumbnail.jpg", "video.mp4"]) fs.rmSync(path.join(dir, f), { force: true });
-    const options = { ...job.options, studio: { ...studio.options, userPoster: !!studio.posterFile, userThumbnail: !!studio.thumbnailFile, appliedAt: new Date().toISOString() } };
+    const options = { ...job.options, studio: { ...studio.options, userPoster: !!studio.posterFile, userThumbnail: !!studio.thumbnailFile, ...(studio.logoFile ? { userLogo: true } : {}), appliedAt: new Date().toISOString() } };
     const state: JobState = job.state === "pending" || !job.source ? "pending" : "audio_ready";
     const assets = { ...job.assets, posterPath: undefined, thumbnailBasePath: undefined, thumbnailPath: undefined, videoPath: undefined, imageCredit: undefined };
     return this.store.setState(job.id, state, { options, assets, metadata: undefined, failedStage: undefined, lastError: undefined, publishAt: publishAt ?? job.publishAt });
   }
 
-  private userImage(dir: string, kind: "poster" | "thumbnail"): string | undefined {
+  private userImage(dir: string, kind: "poster" | "thumbnail" | "logo"): string | undefined {
     const f = fs.readdirSync(dir).find((n) => USER_IMAGE.test(n) && n.toLowerCase().startsWith(`user-${kind}.`));
     return f ? path.join(dir, f) : undefined;
   }
@@ -560,7 +603,16 @@ export class PipelineOrchestrator {
           }
         }
         const transcript = segments?.map((s) => s.text).join(" ").trim() || undefined;
-        let metadata = applyStudioMetadata(job.metadata ?? (await this.meta.generate(source, job.ratio, transcript)), studio);
+        let metadata = applyStudioMetadata(job.metadata ?? (await this.meta.generate(source, job.ratio, transcript, studio?.channelName)), studio);
+        if (studio?.thumbnailHeadline || studio?.thumbnailSubtitle || studio?.thumbnailBadge || studio?.thumbnailBenefits?.length) {
+          metadata = {
+            ...metadata,
+            ...(studio.thumbnailHeadline ? { thumbnailHeadline: studio.thumbnailHeadline } : {}),
+            ...(studio.thumbnailSubtitle ? { thumbnailSubtitle: studio.thumbnailSubtitle } : {}),
+            ...(studio.thumbnailBadge ? { thumbnailBadge: studio.thumbnailBadge } : {}),
+            ...(studio.thumbnailBenefits?.length ? { thumbnailBenefits: studio.thumbnailBenefits } : {}),
+          };
+        }
         job = this.store.update(job.id, { metadata });
         reportProgress("artwork");
         const posterPath = path.join(dir, "poster.jpg");
@@ -570,6 +622,7 @@ export class PipelineOrchestrator {
         const creditPath = path.join(dir, "poster-credit.txt");
         const userPoster = studio?.userPoster ? this.userImage(dir, "poster") : undefined;
         const userThumbnail = studio?.userThumbnail ? this.userImage(dir, "thumbnail") : undefined;
+        const userLogo = studio?.userLogo ? this.userImage(dir, "logo") : undefined;
         if (!fileOk(posterPath) && userPoster) {
           await fitUserPoster(userPoster, job.ratio, posterPath);
           fs.rmSync(creditPath, { force: true });
@@ -587,7 +640,13 @@ export class PipelineOrchestrator {
         if (!fileOk(thumbnailPath) && userThumbnail) {
           await fitUserThumbnail(userThumbnail, job.ratio, thumbnailPath);
           log.info("thumbnail from the user's upload");
-        } else if (!fileOk(thumbnailPath)) await this.images.thumbnail(metadata, job.ratio, job.idempotencyKey, posterPath, thumbnailBasePath, thumbnailPath, job.id);
+        } else if (!fileOk(thumbnailPath)) {
+          await this.images.thumbnail(metadata, job.ratio, job.idempotencyKey, posterPath, thumbnailBasePath, thumbnailPath, job.id, {
+            channelName: studio?.channelName ?? this.cfg.CHANNEL_NAME,
+            channelLogoPath: userLogo,
+            showChannelBrand: studio?.showChannelBrand,
+          });
+        }
         return this.store.setState(job.id, "assets_generated", { assets: { ...job.assets, posterPath, thumbnailBasePath, thumbnailPath } });
       }
       case "assets_generated": {

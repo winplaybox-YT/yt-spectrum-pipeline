@@ -96,12 +96,17 @@ const state = {
   login: "",
   source: null, // { url, videoId, short, title, author, thumb, ... }
   inspected: null, // full YouTube Data API video details when available
+  studioHistory: [], // prior Studio / pipeline jobs that used this source URL or videoId
+  stateTree: null, // cached git tree of spectrum-state branch
   images: { poster: null, thumbnail: null }, // { file, url, ext, el }
   mode: { poster: "mine", thumbnail: "mine" },
   titleIdx: -1,
   tags: [],
   autoContrast: true,
   aiDisclosure: null, // null = follow uploads
+  brandOn: true,
+  logoFile: null,
+  logoDataUrl: store.get("brandLogo") || null,
   busy: false,
 };
 
@@ -382,9 +387,80 @@ function privacyLabel(v) {
   if (v.publishAt && Date.parse(v.publishAt) > Date.now()) return `Scheduled (${fmtIst(v.publishAt)})`;
   return String(v.privacyStatus || "public").replace(/^\w/, (c) => c.toUpperCase());
 }
+async function sha256Hex16(text) {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(buf)].slice(0, 8).map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+async function ghPublic(p) {
+  const headers = { Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", ...(state.token && state.token !== "creator" ? { Authorization: `Bearer ${state.token}` } : {}) };
+  const res = await fetch(`${API}${p}`, { cache: "no-store", headers });
+  if (!res.ok) return null;
+  return res.json();
+}
+async function findStudioUsageHistory(videoId, serverHistory = []) {
+  const out = [];
+  const seen = new Set();
+  const push = (row) => {
+    const key = `${row.channel || ""}|${row.id || ""}|${row.youtubeVideoId || ""}|${row.state || ""}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(row);
+  };
+  for (const h of serverHistory || []) push(h);
+  for (const j of loadJobs()) {
+    const srcId = j.sourceVideoId || parseUrl(j.sourceUrl)?.videoId;
+    if (srcId === videoId || j.youtubeVideoId === videoId) {
+      push({ id: j.id, channel: j.channel, state: j.status || "queued", sourceUrl: j.sourceUrl, youtubeVideoId: j.youtubeVideoId, youtubeUrl: j.youtubeUrl, createdAt: j.at ? new Date(j.at).toISOString() : undefined });
+    }
+  }
+  if (CREATOR && state.token) {
+    try {
+      const { requests } = await capi("/v1/admin/spectrum/requests?limit=100");
+      for (const r of requests || []) {
+        const j0 = r.result?.jobs?.[0];
+        if (parseUrl(r.url)?.videoId === videoId || j0?.youtubeVideoId === videoId) {
+          push({
+            id: r.id,
+            channel: r.channel,
+            state: j0?.state || r.status,
+            ratio: j0?.ratio,
+            youtubeVideoId: j0?.youtubeVideoId || (j0?.youtubeUrl ? parseUrl(j0.youtubeUrl)?.videoId : undefined),
+            youtubeUrl: j0?.youtubeUrl,
+            publishAt: j0?.publishAt,
+            createdAt: r.created_at,
+          });
+        }
+      }
+    } catch {}
+  } else {
+    try {
+      const [id9, id16, upd9, upd16] = await Promise.all([
+        sha256Hex16(`${videoId}|9:16`),
+        sha256Hex16(`${videoId}|16:9`),
+        sha256Hex16(`update|${videoId}|9:16`),
+        sha256Hex16(`update|${videoId}|16:9`),
+      ]);
+      const targets = new Set([id9, id16, upd9, upd16]);
+      state.stateTree ??= (await ghPublic(`/repos/${OWNER}/${REPO}/git/trees/spectrum-state?recursive=1`))?.tree || [];
+      const matches = state.stateTree.filter((t) => {
+        const m = /^([^/]+)\/jobs\/([a-f0-9]{16})\.json$/.exec(t.path || "");
+        return m && targets.has(m[2]);
+      });
+      for (const m of matches) {
+        const ch = m.path.split("/")[0];
+        const f = await ghPublic(`/repos/${OWNER}/${REPO}/contents/${m.path}?ref=spectrum-state`);
+        if (!f?.content) continue;
+        const job = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(f.content.replace(/\n/g, "")), (c) => c.charCodeAt(0))));
+        push({ ...job, channel: ch });
+      }
+    } catch {}
+  }
+  return out;
+}
 function renderYouTubeStatus() {
   const card = $("ytStatusCard");
   const ins = state.inspected;
+  const hist = state.studioHistory || [];
   if (!ins) {
     card.classList.add("hidden");
     $("goUpdateNow").classList.add("hidden");
@@ -400,25 +476,67 @@ function renderYouTubeStatus() {
     $("goUpdateNow").classList.add("hidden");
     return;
   }
+  const uploadedHist = hist.find((h) => h.youtubeVideoId || h.youtubeUrl || ["published", "scheduled", "uploaded", "QUEUED_THUMBNAIL_ONLY", "updated"].includes(h.state));
+  const anyHist = uploadedHist || hist[0];
+  if (anyHist) {
+    badge.className = "yt-badge warn";
+    badge.textContent = uploadedHist ? "⚠️ Studio me Pehle Use Ho Chuka Hai" : `⏳ Studio me Pehle Submit Hua Tha`;
+    const ytId = uploadedHist?.youtubeVideoId || (uploadedHist?.youtubeUrl ? parseUrl(uploadedHist.youtubeUrl)?.videoId : undefined);
+    const ytLink = uploadedHist?.youtubeUrl || (ytId ? `https://youtu.be/${ytId}` : undefined);
+    const rows = [
+      ["Source Video", `${ins.videoId}${ins.channelTitle ? ` (${ins.channelTitle})` : ""}`],
+      ...(anyHist.channel ? [["Studio Channel", anyHist.channel]] : []),
+      ...(anyHist.ratio ? [["Ratio", anyHist.ratio]] : []),
+      ["Studio Status", `${anyHist.state}${anyHist.publishAt ? ` · ${fmtIst(anyHist.publishAt)}` : ""}`],
+      ...(ytLink ? [["Mera Video", safeLink(ytLink, ytId || ytLink)]] : anyHist.publishAt ? [["Mera Video", safeLink("https://studio.youtube.com/", "YouTube Studio (Scheduled)")]] : []),
+    ];
+    $("ytMetaRows").innerHTML = rows
+      .map(([k, v]) => `<div><span>${esc(k)}</span><span>${k === "Mera Video" ? v : esc(v)}</span></div>`)
+      .join("");
+    const canReopt = !!ytId;
+    $("jumpUpdateBtn").classList.toggle("hidden", !canReopt);
+    $("goUpdateNow").classList.toggle("hidden", !canReopt);
+    if (canReopt) {
+      $("jumpUpdateBtn").textContent = "Re-optimize / Update My Uploaded Video →";
+      $("goUpdateNow").textContent = "Re-optimize / Update My Uploaded Video →";
+    }
+    return;
+  }
+  if (ins.ownedByChannel === true) {
+    badge.className = "yt-badge ok";
+    badge.textContent = "✅ Mere Channel par Uploaded";
+    const rows = [
+      ["Video ID", ins.videoId],
+      ["My Channel", ins.channelTitle || "(Connected)"],
+      ["Status", privacyLabel(ins)],
+      ...(ins.publishAt ? [["Schedule", fmtIst(ins.publishAt)]] : []),
+      ...(ins.statistics?.viewCount !== undefined ? [["Views", Number(ins.statistics.viewCount).toLocaleString("en-IN")]] : []),
+    ];
+    $("ytMetaRows").innerHTML = rows.map(([k, v]) => `<div><span>${esc(k)}</span><span>${esc(v)}</span></div>`).join("");
+    $("jumpUpdateBtn").textContent = "Re-optimize / Update Existing Video →";
+    $("goUpdateNow").textContent = "Re-optimize / Update Existing Video →";
+    $("jumpUpdateBtn").classList.remove("hidden");
+    $("goUpdateNow").classList.remove("hidden");
+    return;
+  }
   badge.className = "yt-badge ok";
-  badge.textContent = "✅ Already Uploaded on YouTube";
+  badge.textContent = "🆕 New Source (Pehle Use Nahi Hua)";
   const rows = [
-    ["Video ID", ins.videoId],
-    ["Channel", ins.channelTitle || "(Unknown)"],
-    ["Status", privacyLabel(ins)],
-    ...(ins.publishAt ? [["Schedule", fmtIst(ins.publishAt)]] : []),
-    ...(ins.statistics?.viewCount !== undefined ? [["Views", Number(ins.statistics.viewCount).toLocaleString("en-IN")]] : []),
+    ["Source Video", ins.videoId],
+    ["Source Channel", ins.channelTitle || "(Unknown)"],
+    ["Studio History", "Pehle use nahi hua"],
   ];
   $("ytMetaRows").innerHTML = rows.map(([k, v]) => `<div><span>${esc(k)}</span><span>${esc(v)}</span></div>`).join("");
-  $("jumpUpdateBtn").classList.remove("hidden");
-  $("goUpdateNow").classList.remove("hidden");
+  const showManualUpdate = isUpdateMode();
+  $("jumpUpdateBtn").classList.toggle("hidden", !showManualUpdate);
+  $("goUpdateNow").classList.add("hidden");
 }
 async function inspectVideoDetails(ref) {
   const { url, token, ytApiKey } = papiConfig();
   if (url && token) {
     try {
       const { body } = await papiFetch(`/youtube/inspect?url=${encodeURIComponent(ref.url)}`);
-      if (body?.video) return body.video;
+      if (body?.video) return { video: body.video, serverHistory: body.studioHistory || [] };
     } catch {}
   }
   if (ytApiKey) {
@@ -427,23 +545,26 @@ async function inspectVideoDetails(ref) {
       if (r.ok) {
         const d = await r.json();
         const it = d.items?.[0];
-        if (!it) return { videoId: ref.videoId, url: ref.url, exists: false, title: "", description: "", tags: [] };
+        if (!it) return { video: { videoId: ref.videoId, url: ref.url, exists: false, title: "", description: "", tags: [] }, serverHistory: [] };
         const th = it.snippet?.thumbnails || {};
         return {
-          videoId: ref.videoId,
-          url: ref.url,
-          exists: true,
-          channelId: it.snippet?.channelId,
-          channelTitle: it.snippet?.channelTitle,
-          title: it.snippet?.title || "",
-          description: it.snippet?.description || "",
-          tags: it.snippet?.tags || [],
-          categoryId: it.snippet?.categoryId,
-          privacyStatus: it.status?.privacyStatus,
-          publishAt: it.status?.publishAt,
-          publishedAt: it.snippet?.publishedAt,
-          thumbnailUrl: th.maxres?.url || th.standard?.url || th.high?.url || th.medium?.url || `https://i.ytimg.com/vi/${ref.videoId}/hqdefault.jpg`,
-          statistics: it.statistics,
+          video: {
+            videoId: ref.videoId,
+            url: ref.url,
+            exists: true,
+            channelId: it.snippet?.channelId,
+            channelTitle: it.snippet?.channelTitle,
+            title: it.snippet?.title || "",
+            description: it.snippet?.description || "",
+            tags: it.snippet?.tags || [],
+            categoryId: it.snippet?.categoryId,
+            privacyStatus: it.status?.privacyStatus,
+            publishAt: it.status?.publishAt,
+            publishedAt: it.snippet?.publishedAt,
+            thumbnailUrl: th.maxres?.url || th.standard?.url || th.high?.url || th.medium?.url || `https://i.ytimg.com/vi/${ref.videoId}/hqdefault.jpg`,
+            statistics: it.statistics,
+          },
+          serverHistory: [],
         };
       }
     } catch {}
@@ -462,17 +583,20 @@ async function inspectVideoDetails(ref) {
       }
     } catch {}
   }
-  if (!meta) return { videoId: ref.videoId, url: ref.url, exists: false, title: "", description: "", tags: [] };
+  if (!meta) return { video: { videoId: ref.videoId, url: ref.url, exists: false, title: "", description: "", tags: [] }, serverHistory: [] };
   return {
-    videoId: ref.videoId,
-    url: ref.url,
-    exists: true,
-    channelTitle: meta.author_name || "",
-    title: meta.title || "",
-    description: "",
-    tags: [],
-    privacyStatus: "public",
-    thumbnailUrl: `https://i.ytimg.com/vi/${ref.videoId}/maxresdefault.jpg`,
+    video: {
+      videoId: ref.videoId,
+      url: ref.url,
+      exists: true,
+      channelTitle: meta.author_name || "",
+      title: meta.title || "",
+      description: "",
+      tags: [],
+      privacyStatus: "public",
+      thumbnailUrl: `https://i.ytimg.com/vi/${ref.videoId}/maxresdefault.jpg`,
+    },
+    serverHistory: [],
   };
 }
 async function checkUrl() {
@@ -481,16 +605,19 @@ async function checkUrl() {
   const msg = $("urlMsg");
   state.source = null;
   state.inspected = null;
+  state.studioHistory = [];
   if (!ref) {
     msg.className = "msg bad";
     msg.textContent = "❌ Not Found / Invalid URL — sahi YouTube video ya Shorts link paste karo.";
     return sourceTexts();
   }
   msg.className = "msg";
-  msg.textContent = "Check kar raha hoon (videos.list / lookup)…";
-  const ins = await inspectVideoDetails(ref);
+  msg.textContent = "Check kar raha hoon (YouTube + Studio history)…";
+  const [{ video: ins, serverHistory }, hist] = await Promise.all([inspectVideoDetails(ref), findStudioUsageHistory(ref.videoId)]);
   if ($("url").value !== typed) return; // edited while checking
+  const mergedHist = serverHistory?.length ? await findStudioUsageHistory(ref.videoId, serverHistory) : hist;
   state.inspected = ins;
+  state.studioHistory = mergedHist;
   if (!ins.exists) {
     msg.className = "msg bad";
     msg.textContent = "❌ Not Found / Invalid URL — video YouTube par nahi mila ya private/inaccessible hai.";
@@ -502,8 +629,17 @@ async function checkUrl() {
     author: ins.channelTitle || "",
     thumb: ins.thumbnailUrl || `https://i.ytimg.com/vi/${ref.videoId}/hqdefault.jpg`,
   };
-  msg.className = "msg ok";
-  msg.textContent = `✅ Already Uploaded on YouTube (${privacyLabel(ins)}).`;
+  if (mergedHist.length) {
+    const h0 = mergedHist.find((h) => h.youtubeVideoId || h.youtubeUrl) || mergedHist[0];
+    msg.className = "msg ok";
+    msg.textContent = `⚠️ Ye link pehle Song to Short Studio me use ho chuka hai (${h0.channel ? `${h0.channel} · ` : ""}${h0.state}).`;
+  } else if (ins.ownedByChannel === true) {
+    msg.className = "msg ok";
+    msg.textContent = `✅ Mere Channel par Uploaded (${privacyLabel(ins)}).`;
+  } else {
+    msg.className = "msg ok";
+    msg.textContent = "✅ Source URL sahi hai (Studio me pehle use nahi hua — naya banega).";
+  }
   if (isUpdateMode()) {
     populateFromInspected();
   }
@@ -512,7 +648,17 @@ async function checkUrl() {
   makeTitles();
   refreshChecks();
 }
-function enterUpdateMode() {
+async function enterUpdateMode() {
+  const uploadedHist = (state.studioHistory || []).find((h) => h.youtubeVideoId || h.youtubeUrl);
+  const targetYtId = uploadedHist?.youtubeVideoId || (uploadedHist?.youtubeUrl ? parseUrl(uploadedHist.youtubeUrl)?.videoId : undefined);
+  if (targetYtId && state.inspected?.videoId !== targetYtId) {
+    const targetRef = { videoId: targetYtId, short: uploadedHist?.ratio === "9:16", url: uploadedHist?.youtubeUrl || `https://youtu.be/${targetYtId}` };
+    const { video } = await inspectVideoDetails(targetRef);
+    if (video?.exists) {
+      state.inspected = video;
+      state.source = { ...targetRef, title: video.title || state.source?.title || "", author: video.channelTitle || "", thumb: video.thumbnailUrl || "" };
+    }
+  }
   setSeg("want", "update");
   $("rights").checked = true;
   if (state.inspected?.exists) populateFromInspected();
@@ -541,6 +687,22 @@ for (const k of ["papiUrl", "papiToken", "ytApiKey"]) {
 }
 $("rights").onchange = () => (renderHeader(), refreshChecks());
 
+function selectedChannelLabel() {
+  const sel = $("channel");
+  const opt = sel?.selectedOptions?.[0];
+  const raw = (opt?.textContent || sel?.value || "Digital Immortals").replace(/\s*\(reconnect:.*\)$/i, "");
+  return raw.replace(/_/g, " ").replace(/\s+/g, " ").trim();
+}
+function syncChannelSelection() {
+  const ch = $("channel").value;
+  if (ch) store.set("channel", ch);
+  const label = selectedChannelLabel();
+  if ($("pubChannelLabel")) $("pubChannelLabel").textContent = label || "-";
+  if ($("brandName") && !$("brandName").dataset.edited) $("brandName").value = label.toUpperCase();
+  updatePrompts();
+  makeTitles();
+  refreshChecks();
+}
 async function loadChannels() {
   if (CREATOR) {
     const { channels } = await capi("/v1/admin/spectrum/channels");
@@ -548,7 +710,8 @@ async function loadChannels() {
     $("channel").innerHTML = channels.length
       ? channels.map((c) => `<option value="${esc(c.channel_id)}" ${c.channel_id === saved ? "selected" : ""}>${esc(c.title)}${c.can_upload ? "" : " (reconnect: sirf render)"}</option>`).join("")
       : `<option value="">Koi YouTube channel connected nahi</option>`;
-    $("channel").onchange = () => store.set("channel", $("channel").value);
+    $("channel").onchange = syncChannelSelection;
+    syncChannelSelection();
     return;
   }
   let list = ["DIGITAL_IMMORTALS"];
@@ -560,7 +723,8 @@ async function loadChannels() {
   } catch {}
   const saved = store.get("channel");
   $("channel").innerHTML = list.map((c) => `<option ${c === saved ? "selected" : ""}>${c}</option>`).join("");
-  $("channel").onchange = () => store.set("channel", $("channel").value);
+  $("channel").onchange = syncChannelSelection;
+  syncChannelSelection();
 }
 
 // ---------- step 2: prompts + uploads ----------
@@ -597,20 +761,84 @@ function ratio() {
   return state.source && !state.source.short ? "16:9" : "9:16";
 }
 const dims = (r) => (r === "9:16" ? { pw: 1080, ph: 1920, tw: 1080, th: 1920 } : { pw: 1920, ph: 1080, tw: 1280, th: 720 });
+function defaultBenefitsFor(d) {
+  if (/shiva|mahakal/i.test(d.en)) return "संकट से रक्षा, सकारात्मक ऊर्जा, आत्मबल वृद्धि, मानसिक शांति";
+  if (/lakshmi/i.test(d.en)) return "धन प्राप्ति, सुख समृद्धि, सौभाग्य वृद्धि, मानसिक शांति";
+  if (/hanuman/i.test(d.en)) return "भय से मुक्ति, बल एवं साहस, संकट नाश, सुख एवं शांति";
+  if (/durga|kali|gayatri/i.test(d.en)) return "शत्रु बाधा रक्षा, नकारात्मकता नाश, आत्मबल वृद्धि, सुख एवं शांति";
+  return "सकारात्मक ऊर्जा, मन की शांति, दिव्य कृपा, सुख समृद्धि";
+}
+function renderBrandControls() {
+  $("brandOn").classList.toggle("on", state.brandOn);
+  $("brandOn").setAttribute("aria-pressed", String(state.brandOn));
+  $("brandFields").classList.toggle("hidden", !state.brandOn);
+  const lp = $("logoPreview");
+  const lc = $("logoClear");
+  if (state.logoDataUrl) {
+    lp.src = state.logoDataUrl;
+    lp.classList.remove("hidden");
+    lc.classList.remove("hidden");
+  } else {
+    lp.removeAttribute("src");
+    lp.classList.add("hidden");
+    lc.classList.add("hidden");
+  }
+}
+$("brandOn").onclick = () => {
+  state.brandOn = !state.brandOn;
+  renderBrandControls();
+  updatePrompts();
+};
+$("logoPick").onclick = () => $("logoInput").click();
+$("logoInput").onchange = async () => {
+  const f = $("logoInput").files[0];
+  $("logoInput").value = "";
+  if (!f) return;
+  if (!EXT[f.type]) return alert("Sirf JPG, PNG ya WebP");
+  if (f.size > 4 * 1024 * 1024) return alert("Logo 4 MB se chhota hona chahiye");
+  state.logoFile = f;
+  state.logoDataUrl = await fileToDataUrl(f);
+  try {
+    store.set("brandLogo", state.logoDataUrl);
+  } catch {}
+  renderBrandControls();
+  updatePrompts();
+};
+$("logoClear").onclick = () => {
+  state.logoFile = null;
+  state.logoDataUrl = null;
+  store.set("brandLogo", null);
+  renderBrandControls();
+  updatePrompts();
+};
 function updatePrompts() {
   const r = ratio();
   const d = subject();
   if (!$("headline").dataset.edited) $("headline").value = d.hi;
+  if (!$("thumbSubtitle").dataset.edited) $("thumbSubtitle").value = state.source?.title ? `${d.hi} · दिव्य एवं पावन स्तोत्र` : "दिव्य एवं पावन पाठ";
+  if (!$("thumbBadge").dataset.edited) $("thumbBadge").value = "संपूर्ण पाठ एवं शुभ फल";
+  if (!$("thumbBenefits").dataset.edited) $("thumbBenefits").value = defaultBenefitsFor(d);
+  if (!$("brandName").dataset.edited && !$("brandName").value.trim()) $("brandName").value = selectedChannelLabel().toUpperCase();
+  renderBrandControls();
+
   const head = $("headline").value.trim() || d.hi;
+  const sub = $("thumbSubtitle").value.trim();
+  const badge = $("thumbBadge").value.trim();
+  const benefits = $("thumbBenefits").value
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .slice(0, 4);
+  const brand = state.brandOn ? $("brandName").value.trim() : "";
   const portrait = r === "9:16";
   const { pw, ph, tw, th } = dims(r);
   $("posterSpec").textContent = `${r}, ${pw} x ${ph}, bina text`;
-  $("thumbSpec").textContent = `${r}, ${tw} x ${th}, text overlay ke saath`;
+  $("thumbSpec").textContent = `${r}, ${tw} x ${th}, SS2/SS3 ornate + channel brand`;
   const song = state.source?.title ? ` Topic/Audio: "${state.source.title}".` : "";
   if (!$("posterPrompt").dataset.edited)
     $("posterPrompt").value = [
       `${portrait ? "Vertical" : "Widescreen"} devotional/music poster, ${r}, ${pw}x${ph}. Subject: ${d.look}.${song}`,
-      "Divine glowing aura, rich saturated colours, highly detailed painterly realism, cinematic lighting, sacred and peaceful mood.",
+      "Ornate golden temple background with glowing diyas, temple bells, divine golden halo, blooming lotus flowers, rich saturated colours, cinematic painterly realism.",
       portrait
         ? "Main subject in the top 60% of the frame. Bottom 35% calm, low detail, soft darker area (kept free for audio spectrum and captions)."
         : "Main subject in the upper and centre area. Bottom third calm, low detail, soft darker area (kept free for audio spectrum and captions).",
@@ -618,12 +846,20 @@ function updatePrompts() {
     ].join("\n");
   if (!$("thumbPrompt").dataset.edited)
     $("thumbPrompt").value = [
-      `High-CTR YouTube ${portrait ? "Shorts cover" : "thumbnail"} (${r}, ${tw}x${th}) following the Rule of 3 Elements ONLY:`,
-      `1. Subject: Expressive focal shot of ${d.look}, clear emotion and eye contact toward the viewer, golden rim light.`,
-      `2. Background: Clean, dark, high-contrast atmospheric background (zero clutter, zero extra objects).${song}`,
-      `3. Text: ${portrait ? "In the lower-middle dark zone (keep the bottom 15% empty for Shorts UI)" : "On the left dark negative space (keep bottom-right corner empty)"}, huge bold ${/[\u0900-\u097F]/.test(head) ? "Hindi (Devanagari) " : ""}text "${head}" in bright Yellow/White with thick black outline, readable at 10% mobile zoom-out.`,
-      "Do NOT repeat the full video title (keep curiosity gap). Only that text. No logos, no watermark, no border.",
-    ].join("\n");
+      `Ultra-detailed Indian devotional YouTube ${portrait ? "Shorts cover" : "thumbnail"} (${r}, ${tw}x${th}), SS2/SS3 rich golden temple poster style:${song}`,
+      `1. Main Subject (Upper half): Radiant, expressive depiction of ${d.look}, eyes looking directly toward the viewer, glowing golden divine halo behind, ornate temple pillars, hanging golden bells, lit brass diyas, and pink/gold lotus flowers.`,
+      brand
+        ? `2. Top-Left Channel Branding: Ornate golden temple emblem with saffron flag and bold metallic gold text "${brand}" clearly visible.`
+        : "2. Top-Left: Clean temple bells & warm golden light.",
+      badge ? `3. Top-Right Seal: Ornate royal maroon & gold badge reading "${badge}".` : "",
+      `4. Centerpiece Plaque (${portrait ? "middle-lower" : "left side"}): Royal deep-maroon & embossed 3D gold frame with huge bold ${/[\u0900-\u097F]/.test(head) ? "Hindi (Devanagari) " : ""}3D gold-to-white title "${head}"${sub ? ` and a golden-bordered subtitle ribbon below reading "${sub}"` : ""}.`,
+      benefits.length
+        ? `5. Lower Benefit Medallions (above bottom safe zone): ${benefits.length} glowing maroon-and-gold circular icon medallions labeled "${benefits.join('", "')}" over warm lotus/diya foreground.`
+        : "5. Clean dark high-contrast lower area, crisp readability at 10% mobile zoom-out.",
+      "No watermarks, no typos in Devanagari text, razor-sharp contrast.",
+    ]
+      .filter(Boolean)
+      .join("\n");
   fitPrompts();
 }
 function fitPrompts() {
@@ -633,11 +869,12 @@ function fitPrompts() {
     el.style.height = `${el.scrollHeight + 2}px`;
   }
 }
-["posterPrompt", "thumbPrompt", "headline"].forEach((id) =>
+["posterPrompt", "thumbPrompt", "headline", "thumbSubtitle", "thumbBadge", "thumbBenefits", "brandName"].forEach((id) =>
   $(id).addEventListener("input", () => {
     $(id).dataset.edited = "1";
-    if (id === "headline") updatePrompts();
-    else fitPrompts();
+    if (id === "posterPrompt" || id === "thumbPrompt") fitPrompts();
+    else updatePrompts();
+    refreshChecks();
   }),
 );
 document.querySelectorAll(".copy").forEach(
@@ -1413,9 +1650,166 @@ function overlayCheck() {
   const name = (id) => $(id).querySelector("button.on")?.textContent;
   return ["ok", `Overlay: ${name("style")} · ${name("position")} · ${l.spectrumSize.toUpperCase()}${captionsOn() ? ` · caption ${name("capStyle")} ${l.captionSize.toUpperCase()}` : " · bina caption"}`];
 }
+function evaluateSeoScore() {
+  const title = $("title").value.trim();
+  const desc = $("description").value.trim();
+  const tags = state.tags;
+  const isAuto = !title && !desc && !tags.length;
+  if (isAuto) {
+    return {
+      isAuto: true,
+      score: 100,
+      items: [
+        ["ok", "Auto Mode: AI Senior SEO Expert prompt sabhi 100/100 rules follow karega"],
+        ["ok", "Main Keyword front-loaded Title (50-60 chars) + First 150 chars hook"],
+        ["ok", "150-250 word natural description + 350-450 char synchronized tags"],
+      ],
+    };
+  }
+  const primary = (tags[0] || mainPhrase(title || state.source?.title || "")).toLowerCase().trim();
+  const baseTitle = title.replace(/\s*#shorts\b/i, "").trim();
+  const titleLenOk = title.length >= 42 && title.length <= 65;
+  const kwStartOk = !!primary && baseTitle.toLowerCase().startsWith(primary);
+  const kwInTitle = !!primary && baseTitle.toLowerCase().includes(primary);
+  const head150 = [...desc].slice(0, 170).join("").toLowerCase();
+  const descHasTitleAndKw = !!title && !!primary && head150.includes(primary) && (head150.includes(baseTitle.toLowerCase()) || head150.includes(title.toLowerCase()));
+  const words = desc.split(/\s+/).filter(Boolean).length;
+  const hashCount = (desc.match(/#[\p{L}\p{N}_]+/gu) || []).length;
+  const descDepthOk = words >= 120 && hashCount >= 3 && hashCount <= 6;
+  const tagsLen = tags.reduce((n, t) => n + t.length + (/\s/.test(t) ? 2 : 0), 0) + Math.max(0, tags.length - 1);
+  const tag1Ok = tags.length >= 1 && !!primary && tags[0].toLowerCase() === primary;
+  const tagsLenOk = tagsLen >= 300 && tagsLen <= 480;
+  const wovenCount = tags.slice(1, 6).filter((t) => desc.toLowerCase().includes(t.toLowerCase())).length;
+  const thumbOk = !!$("headline").value.trim() && (state.brandOn ? !!$("brandName").value.trim() : true);
+  let score = 0;
+  if (titleLenOk) score += 15;
+  else if (title.length > 0 && title.length <= 75) score += 8;
+  if (kwStartOk) score += 15;
+  else if (kwInTitle) score += 8;
+  if (descHasTitleAndKw) score += 20;
+  else if (primary && head150.includes(primary)) score += 10;
+  if (descDepthOk) score += 15;
+  else if (words >= 60 && hashCount >= 2) score += 8;
+  if (tag1Ok && tagsLenOk) score += 20;
+  else if (tags.length >= 5 && tagsLen >= 180) score += 10;
+  if (wovenCount >= 2 && thumbOk) score += 15;
+  else if (thumbOk) score += 8;
+  return {
+    isAuto: false,
+    score: Math.min(100, score),
+    items: [
+      [kwStartOk ? "ok" : kwInTitle ? "warn" : "bad", kwStartOk ? "Main Keyword Title ke start me hai (15/15)" : "Main Keyword Title ke start me rakho"],
+      [titleLenOk ? "ok" : "warn", `Title ${title.length} chars (50-60 chars best)`],
+      [descHasTitleAndKw ? "ok" : "bad", "First 150 chars me exact Title + Main Keyword"],
+      [descDepthOk ? "ok" : "warn", `Description ${words} words, ${hashCount} #hashtags (150+ words, 3-5 tags best)`],
+      [tag1Ok && tagsLenOk ? "ok" : "warn", `Tags ${tagsLen}/450 chars (${tags.length} tags, Tag #1 = Main Keyword)`],
+      [wovenCount >= 2 && thumbOk ? "ok" : "warn", `Description me ${wovenCount} tags woven · Thumbnail hook & brand`],
+    ],
+  };
+}
+function buildAuto100SeoPackage() {
+  const ch = selectedChannelLabel() || "Digital Immortals";
+  const d = subject();
+  const srcTitle = state.inspected?.title || state.source?.title || d.en;
+  const kwRaw = mainPhrase(srcTitle) || d.en;
+  const kw = kwRaw.replace(/\s+/g, " ").trim();
+  const kwLower = kw.toLowerCase();
+  const short = ratio() === "9:16" ? " #Shorts" : "";
+  const cap = 60 - short.length;
+  const hookSuffix = d.hi && kw.length + d.hi.length + 3 <= cap ? ` | ${d.hi}` : kw.length + 9 <= cap ? " | Lyrics" : "";
+  const title = `${trimWords(kw, cap - hookSuffix.length)}${hookSuffix}${short}`.replace(/\s+/g, " ").trim();
+  const slugHash = `#${kwLower.replace(/[^a-z0-9]+/g, "")}`;
+  const tagPool = [
+    kwLower,
+    `${kwLower} lyrics`,
+    `${kwLower} status`,
+    `${d.en.toLowerCase()} bhajan`,
+    `${d.en.toLowerCase()} stotram`,
+    `${d.en.toLowerCase()} aarti`,
+    `powerful ${kwLower}`,
+    `morning ${d.en.toLowerCase()} mantra`,
+    `${ch.toLowerCase()} devotional`,
+    "hindi devotional song",
+    "bhakti song lyrics",
+    "peaceful spiritual chant",
+    "daily pooja mantra",
+    "hindu devotional shorts",
+    "sanatan bhakti audio",
+    `sacred ${d.en.toLowerCase()} audio`,
+    "traditional hindu stotram",
+    "peaceful meditation mantra",
+    "spiritual chanting video",
+    "divine temple bhajan",
+  ];
+  const tags = [];
+  let len = 0;
+  for (const t of tagPool) {
+    const clean = t.trim();
+    if (!clean || tags.includes(clean)) continue;
+    const cost = clean.length + (/\s/.test(clean) ? 2 : 0) + (tags.length ? 1 : 0);
+    if (len + cost > 440) continue;
+    tags.push(clean);
+    len += cost;
+  }
+  const woven = tags.slice(1, 5);
+  const desc = [
+    `${title} — ${kw}`,
+    `Listen to this sacred ${kw} on ${ch} for peace, positive energy, and divine blessings.`,
+    "",
+    `Immerse yourself in the divine vibrations of ${kw}. Whether you are starting your morning prayers, meditating, or seeking spiritual strength, this ${woven[0] || kwLower} and ${woven[1] || "devotional chant"} brings serenity and auspicious energy to your home. Listeners who enjoy ${woven[2] || "bhakti audio"} and ${woven[3] || "morning pooja chants"} can recite along with the synced lyrics on screen and experience calm focus throughout the day.`,
+    "",
+    `Subscribe to ${ch} for daily devotional stotrams, chalisa recitations, and high-clarity spiritual audio.`,
+    "",
+    `${slugHash} #${ch.toLowerCase().replace(/[^a-z0-9]+/g, "")} #bhakti #devotional${ratio() === "9:16" ? " #shorts" : ""}`,
+  ].join("\n");
+  return { title, description: desc, tags };
+}
+$("autoSeoBtn").onclick = () => {
+  const pkg = buildAuto100SeoPackage();
+  $("title").value = pkg.title;
+  $("description").value = pkg.description;
+  state.tags = pkg.tags;
+  state.titleIdx = -2;
+  renderTags();
+  makeTitles(false);
+  refreshChecks();
+  $("seoPromptMsg").className = "msg ok";
+  $("seoPromptMsg").textContent = "100/100 SEO Title, Description & Tags fill ho gaye!";
+};
+$("copySeoPromptBtn").onclick = async () => {
+  const ch = selectedChannelLabel() || "Digital Immortals";
+  const srcTitle = state.inspected?.title || state.source?.title || "(video topic)";
+  const srcDesc = state.inspected?.description || "";
+  const srcTags = (state.inspected?.tags || state.tags || []).join(", ");
+  const promptText = [
+    `Act as a Senior YouTube SEO Expert who has generated millions of views and subscribers and achieved 100/100 vidIQ & TubeBuddy SEO scores.`,
+    `Provide Title, Description, Keywords/Tags, and an SS2/SS3 ornate Devotional Thumbnail concept for the "${ch}" YouTube channel (${ratio()}).`,
+    "",
+    "Strict 100/100 Alignment Rules:",
+    "1. Title (50-60 chars): Start verbatim with the Main Keyword, add curiosity/benefit hook.",
+    "2. Description: First 2 lines (<= 150 chars) must include exact Title + Main Keyword; then 150-250 word natural paragraph weaving all top tags; end with 3-5 #hashtags.",
+    "3. Tags (350-450 chars total): Tag #1 = exact Main Keyword, next 4-5 tags = title chunks & long-tail searches, no duplicate spam.",
+    `4. Thumbnail (SS2/SS3 style): Top-left "${ch.toUpperCase()}" logo/emblem, top-right golden badge, deity in ornate golden temple, royal maroon & gold embossed Hindi plaque + subtitle ribbon + 4 golden benefit medallions.`,
+    "",
+    `Video Source Title: ${srcTitle}`,
+    srcTags ? `Existing Tags: ${srcTags}` : "",
+    srcDesc ? `Existing Description:\n${srcDesc.slice(0, 1200)}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+  await navigator.clipboard.writeText(promptText);
+  $("seoPromptMsg").className = "msg ok";
+  $("seoPromptMsg").textContent = "Senior YouTube SEO Expert prompt copied!";
+};
 function refreshChecks() {
   const list = checks();
   $("checks").innerHTML = list.map(([k, t]) => `<div class="check"><span class="mark ${k}">${k === "ok" ? "OK" : k === "warn" ? "!" : "✕"}</span><span>${esc(t)}</span></div>`).join("");
+  const seo = evaluateSeoScore();
+  $("seoScoreVal").textContent = seo.isAuto ? "Auto 100/100" : `${seo.score} / 100`;
+  $("seoScoreVal").className = `yt-badge ${seo.score >= 85 ? "ok" : seo.score >= 60 ? "warn" : "bad"}`;
+  $("seoBar").style.width = `${seo.score}%`;
+  $("seoBar").style.background = seo.score >= 85 ? "var(--teal)" : seo.score >= 60 ? "var(--amber)" : "var(--red)";
+  $("seoBreakdown").innerHTML = seo.items.map(([k, t]) => `<div class="check"><span class="mark ${k}">${k === "ok" ? "OK" : k === "warn" ? "!" : "✕"}</span><span>${esc(t)}</span></div>`).join("");
   $("descCount").textContent = `${bytes($("description").value.trim())} / 5000 bytes (Hindi ka ek akshar 3 bytes)`;
   $("tagCount").textContent = state.tags.length ? `${state.tags.length} tags` : "";
   $("aiDisclosure").textContent = aiOn() ? "Yes" : "No";
@@ -1478,9 +1872,25 @@ $("go").onclick = async () => {
         const im = state.images[kind];
         if (im) await putFile(`requests/${id}/${kind}.${im.ext}`, b64(await im.file.arrayBuffer()), `studio ${id}: ${kind}`);
       }
+      if (state.brandOn && state.logoDataUrl) {
+        const m = /^data:image\/(jpeg|jpg|png|webp);base64,([A-Za-z0-9+/=]+)$/i.exec(state.logoDataUrl);
+        if (m?.[2]) {
+          const ext = m[1].toLowerCase() === "jpeg" ? "jpg" : m[1].toLowerCase();
+          await putFile(`requests/${id}/logo.${ext}`, m[2], `studio ${id}: logo`);
+        }
+      }
       const title = $("title").value.trim();
       const desc = $("description").value.trim();
       const want = seg("want");
+      const thumbHeadline = $("headline").value.trim() || undefined;
+      const thumbSubtitle = $("thumbSubtitle").value.trim() || undefined;
+      const thumbBadge = $("thumbBadge").value.trim() || undefined;
+      const thumbBenefits = $("thumbBenefits").value
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .slice(0, 4);
+      const brandName = $("brandName").value.trim() || selectedChannelLabel();
       const updateExtras =
         want === "update"
           ? {
@@ -1489,7 +1899,6 @@ $("go").onclick = async () => {
               announcement: $("announcementInput").value.trim() || undefined,
               categoryId: state.inspected?.categoryId,
               generateThumbnail: $("regenThumb").checked,
-              thumbnailHeadline: $("headline").value.trim() || undefined,
               thumbnailBaseUrl: $("regenThumb").checked ? state.inspected?.thumbnailUrl : undefined,
             }
           : {};
@@ -1497,6 +1906,12 @@ $("go").onclick = async () => {
         url: state.source.url,
         ratio: seg("ratio"),
         ...updateExtras,
+        channelName: brandName,
+        showChannelBrand: state.brandOn,
+        ...(thumbHeadline ? { thumbnailHeadline: thumbHeadline } : {}),
+        ...(thumbSubtitle ? { thumbnailSubtitle: thumbSubtitle } : {}),
+        ...(thumbBadge ? { thumbnailBadge: thumbBadge } : {}),
+        ...(thumbBenefits.length ? { thumbnailBenefits: thumbBenefits } : {}),
         ...(title ? { title } : {}),
         ...(desc ? { description: desc } : {}),
         ...(state.tags.length ? { tags: state.tags } : {}),
@@ -1521,7 +1936,7 @@ $("go").onclick = async () => {
           method: "POST",
           body: JSON.stringify({ ref: "main", inputs: { ...req.queue.inputs, channel, studio: id } }),
         });
-      addJob({ id, since, upload, channel, title: title || state.source.title || state.source.videoId, at: Date.now() });
+      addJob({ id, since, upload, channel, sourceVideoId: state.source.videoId, sourceUrl: state.source.url, title: title || state.source.title || state.source.videoId, at: Date.now() });
       resetForNext();
       msg.className = "msg ok";
       msg.innerHTML = `${queued ? "Line me lag gaya: is channel ka pichla video khatam hote hi apne aap shuru hoga." : "Shuru ho gaya."} Ab agla video daal sakte ho. <button class="btn-ghost" data-go="1">+ Agla video</button>`;
@@ -1539,6 +1954,14 @@ async function creatorSubmit(upload, when, msg) {
   const title = $("title").value.trim();
   const desc = $("description").value.trim();
   const sel = $("channel").selectedOptions[0];
+  const thumbHeadline = $("headline").value.trim() || undefined;
+  const thumbSubtitle = $("thumbSubtitle").value.trim() || undefined;
+  const thumbBadge = $("thumbBadge").value.trim() || undefined;
+  const thumbBenefits = $("thumbBenefits").value
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .slice(0, 4);
   const req = {
     url: state.source.url,
     channel_id: $("channel").value,
@@ -1546,6 +1969,12 @@ async function creatorSubmit(upload, when, msg) {
     when: upload ? when : "now",
     ...(upload && when === "schedule" ? { publish_at: new Date(Date.parse(`${$("atDate").value}T${$("atTime").value}:00+05:30`)).toISOString() } : {}),
     ratio: seg("ratio"),
+    channelName: $("brandName").value.trim() || selectedChannelLabel(),
+    showChannelBrand: state.brandOn,
+    ...(thumbHeadline ? { thumbnailHeadline: thumbHeadline } : {}),
+    ...(thumbSubtitle ? { thumbnailSubtitle: thumbSubtitle } : {}),
+    ...(thumbBadge ? { thumbnailBadge: thumbBadge } : {}),
+    ...(thumbBenefits.length ? { thumbnailBenefits: thumbBenefits } : {}),
     ...(title ? { title } : {}),
     ...(desc ? { description: desc } : {}),
     ...(state.tags.length ? { tags: state.tags } : {}),
@@ -1563,7 +1992,7 @@ async function creatorSubmit(upload, when, msg) {
   }
   const row = await capi("/v1/admin/spectrum/requests", { method: "POST", body: form });
   const since = row.created_at || new Date().toISOString();
-  addJob({ id: row.id, since, upload, status: "queued", channel: sel?.textContent || req.channel_id, title: title || state.source.title || state.source.videoId, at: Date.now() });
+  addJob({ id: row.id, since, upload, status: "queued", channel: sel?.textContent || req.channel_id, sourceVideoId: state.source.videoId, sourceUrl: state.source.url, title: title || state.source.title || state.source.videoId, at: Date.now() });
   resetForNext();
   msg.className = "msg ok";
   msg.innerHTML = `Line me lag gaya: is channel pe ek-ek karke render hoga. Ab agla video daal sakte ho. <button class="btn-ghost" data-go="1">+ Agla video</button>`;

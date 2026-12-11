@@ -177,8 +177,17 @@ export class ImageGenerator {
     }
   }
 
-  /** Image 2: thumbnail = separate high-contrast base + headline overlay rendered by Remotion (crisp fonts, Devanagari OK). */
-  async thumbnail(meta: GeneratedMetadata, ratio: AspectRatio, seed: string, posterPath: string, basePath: string, outPath: string, jobId: string): Promise<string> {
+  /** Image 2: thumbnail = separate high-contrast base + ornate SS2/SS3 headline/brand overlay rendered by Remotion. */
+  async thumbnail(
+    meta: GeneratedMetadata,
+    ratio: AspectRatio,
+    seed: string,
+    posterPath: string,
+    basePath: string,
+    outPath: string,
+    jobId: string,
+    brand?: { channelName?: string; channelLogoPath?: string; showChannelBrand?: boolean },
+  ): Promise<string> {
     let raw: Buffer;
     if (this.cfg.IMAGE_PROVIDER === "commons") raw = fs.readFileSync(posterPath);
     else try {
@@ -189,7 +198,20 @@ export class ImageGenerator {
     }
     const { width, height } = THUMBNAIL_DIMENSIONS[ratio];
     await sharp(raw).resize(width, height, { fit: "cover", position: "attention" }).jpeg({ quality: 93 }).toFile(basePath);
-    return renderThumbnail({ jobId, ratio, imagePath: basePath, headline: meta.thumbnailHeadline, outPath, log: this.log });
+    return renderThumbnail({
+      jobId,
+      ratio,
+      imagePath: basePath,
+      headline: meta.thumbnailHeadline,
+      subtitle: meta.thumbnailSubtitle,
+      badgeText: meta.thumbnailBadge,
+      benefits: meta.thumbnailBenefits,
+      channelName: brand?.channelName ?? this.cfg.CHANNEL_NAME,
+      channelLogoPath: brand?.channelLogoPath,
+      showChannelBrand: brand?.showChannelBrand,
+      outPath,
+      log: this.log,
+    });
   }
 
   private async generate(prompt: string, ratio: AspectRatio, seed: string): Promise<Buffer> {

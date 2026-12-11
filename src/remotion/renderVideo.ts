@@ -140,6 +140,12 @@ export interface RenderThumbnailInput {
   ratio: Ratio;
   imagePath: string;
   headline: string;
+  subtitle?: string;
+  badgeText?: string;
+  benefits?: string[];
+  channelName?: string;
+  channelLogoPath?: string;
+  showChannelBrand?: boolean;
   outPath: string;
   accentFrom?: string;
   accentTo?: string;
@@ -149,14 +155,23 @@ export interface RenderThumbnailInput {
 /** YouTube custom thumbnails must be <= 2 MB; step JPEG quality down until it fits. */
 export async function renderThumbnail(input: RenderThumbnailInput): Promise<string> {
   const serveUrl = await getBundle(input.log);
-  const staged = await stageAssets(`${input.jobId}-thumb`, { image: input.imagePath });
+  const staged = await stageAssets(`${input.jobId}-thumb`, {
+    image: input.imagePath,
+    ...(input.channelLogoPath ? { logo: input.channelLogoPath } : {}),
+  });
   try {
     const inputProps: ThumbnailProps = {
       ratio: input.ratio,
       imageSrc: staged.image as string,
       headline: input.headline,
+      ...(input.subtitle ? { subtitle: input.subtitle } : {}),
+      ...(input.badgeText ? { badgeText: input.badgeText } : {}),
+      ...(input.benefits?.length ? { benefits: input.benefits } : {}),
+      ...(input.channelName ? { channelName: input.channelName } : {}),
+      ...(staged.logo ? { channelLogoSrc: staged.logo } : {}),
+      ...(input.showChannelBrand !== undefined ? { showChannelBrand: input.showChannelBrand } : {}),
       accentFrom: input.accentFrom ?? "#ffe14d",
-      accentTo: input.accentTo ?? "#ff4fd8",
+      accentTo: input.accentTo ?? "#ff9d1c",
     };
     const composition = await selectComposition({ serveUrl, id: COMPOSITIONS.thumbnail[input.ratio], inputProps });
     for (const q of [92, 85, 75, 65]) {

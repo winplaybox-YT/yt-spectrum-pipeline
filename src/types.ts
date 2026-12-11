@@ -36,6 +36,9 @@ export interface GeneratedMetadata {
   description: string;
   tags: string[];
   thumbnailHeadline: string;
+  thumbnailSubtitle?: string;
+  thumbnailBadge?: string;
+  thumbnailBenefits?: string[];
   visualDirection: string;
   /** Main subject in English (e.g. the deity a bhajan is about); drives image search and prompts. */
   subject?: string;
@@ -172,6 +175,11 @@ export interface StudioOptions {
   categoryId?: string;
   generateThumbnail?: boolean;
   thumbnailHeadline?: string;
+  thumbnailSubtitle?: string;
+  thumbnailBadge?: string;
+  thumbnailBenefits?: string[];
+  channelName?: string;
+  showChannelBrand?: boolean;
   thumbnailBaseUrl?: string;
   title?: string;
   description?: string;
@@ -202,4 +210,5 @@ export interface StudioOptions {
   /** The user uploaded these images; they replace the generated ones. */
   userPoster?: boolean;
   userThumbnail?: boolean;
+  userLogo?: boolean;
 }

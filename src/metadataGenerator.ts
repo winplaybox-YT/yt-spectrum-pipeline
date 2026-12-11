@@ -17,6 +17,9 @@ const SCHEMA = {
     description: { type: "string" },
     tags: { type: "array", items: { type: "string" } },
     thumbnailHeadline: { type: "string" },
+    thumbnailSubtitle: { type: "string" },
+    thumbnailBadge: { type: "string" },
+    thumbnailBenefits: { type: "array", items: { type: "string" } },
     visualDirection: { type: "string" },
     subject: { type: "string" },
     imageQueries: { type: "array", items: { type: "string" } },
@@ -31,16 +34,18 @@ export function buildPrompt(
   ratio: AspectRatio,
   cfg: Pick<Config, "CHANNEL_NAME" | "CHANNEL_CONTEXT" | "CONTENT_LANGUAGE" | "CTA_TEXT" | "CTA_LINKS">,
   transcript?: string,
+  channelOverride?: string,
 ): string {
   const format = ratio === "9:16" ? "YouTube Shorts (vertical, 9:16)" : "standard YouTube video (16:9)";
+  const channelName = (channelOverride || cfg.CHANNEL_NAME || "").trim();
   const shortRule =
     ratio === "9:16"
       ? "Total title length MUST be 50-60 characters including trailing ' #Shorts' (never exceed 65 chars; never cut off mid-word)."
       : "Total title length MUST be 50-60 characters (never cut off on mobile or mid-word).";
   return [
-    "You are an expert YouTube SEO strategist (100/100 vidIQ & TubeBuddy SEO score) and high-CTR packaging specialist.",
+    "Act as a Senior YouTube SEO Expert and viral CTR packaging strategist who builds 100/100 vidIQ & TubeBuddy SEO-scored videos with millions of views.",
     `Format: ${format}. Output language: ${src.language ?? cfg.CONTENT_LANGUAGE} (match the content's natural language/script; Hindi + Latin keyword mix / Hinglish is great when viewers search that way).`,
-    cfg.CHANNEL_NAME ? `Channel: ${cfg.CHANNEL_NAME}.` : "",
+    channelName ? `Target YouTube Channel: "${channelName}".` : "",
     cfg.CHANNEL_CONTEXT ? `Channel context: ${cfg.CHANNEL_CONTEXT}` : "",
     "",
     "Strict 100/100 SEO & CTR Alignment Rules (Keyword Synchronization):",
@@ -50,15 +55,18 @@ export function buildPrompt(
     "  * First 2 lines (within the first 150 characters total): MUST naturally include the EXACT title AND mainKeyword verbatim (visible above the fold).",
     "  * Body: write a 150-250 word natural, engaging paragraph explaining the video's actual content, meaning, or lyrics (weave tags[1..6] naturally into sentences; NO robotic keyword stuffing).",
     "  * Add chapter timestamps ONLY if the source description has real timestamps.",
-    "  * Bottom: exactly 3-5 relevant #hashtags. No links unless provided below. Max 4500 characters.",
+    `  * Include a brief channel invite${channelName ? ` for "${channelName}"` : ""} and end with 3-5 relevant #hashtags. Max 4500 characters.`,
     "- tags: 12-18 high-intent search phrases, lowercase, no '#', no commas inside a tag.",
     "  * tags[0] MUST be the exact mainKeyword.",
     "  * tags[1..5] MUST be shorter title chunks and realistic long-tail YouTube search phrases viewers type.",
     "  * Target 350-450 characters total across all tags (max 500). Avoid repeating identical words unnecessarily; write full natural search phrases.",
-    "- thumbnailHeadline: 2-4 punchy words ONLY that create a CURIOSITY GAP or emotional hook. MUST NOT repeat the title words. Must be crystal clear at 10% mobile zoom-out.",
+    "- thumbnailHeadline: 2-4 punchy words ONLY for the main ornate thumbnail banner (e.g. 'श्री महालक्ष्मी अष्टकम्' or 'हर संकट दूर'). Must be crystal clear at 10% mobile zoom-out.",
+    "- thumbnailSubtitle: 3-6 word secondary ribbon line (e.g. 'माँ लक्ष्मी का दिव्य स्तोत्र').",
+    "- thumbnailBadge: 2-4 word top-right seal text (e.g. 'संपूर्ण पाठ एवं शुभ फल').",
+    "- thumbnailBenefits: 4 short 2-3 word benefit labels extracted from the song/content for bottom icon medallions (e.g. ['धन प्राप्ति', 'सुख समृद्धि', 'सकारात्मक ऊर्जा', 'मानसिक शांति']).",
     "- subject: main subject in English, 1-4 words. For devotional audio (bhajan, aarti, chalisa, mantra, stotra) use the deity, e.g. \"Lord Shiva (Mahakal)\", \"Lord Hanuman\".",
     "- imageQueries: 3-5 English Wikimedia Commons search phrases for a traditional painting/illustration of the subject, most specific first (e.g. \"Shiva deity painting\", \"Shiva raja ravi varma\").",
-    "- visualDirection: Rule of 3 Elements — ONE clear expressive focal subject/face (strong emotion, eyes toward camera or focal object), ONE clean dark high-contrast background (zero clutter), dramatic golden/rim lighting. For devotional audio, follow traditional Hindu iconography faithfully. NO text, letters, logos, watermarks, UI or living real-person faces.",
+    "- visualDirection: Rich ornate devotional/cinematic scene (radiant golden temple with bells, glowing diyas, divine golden halo, lotus flowers, expressive deity/subject eyes looking toward the viewer, rich saturated colours). NO text, letters, logos, watermarks, UI or living real-person faces.",
     "",
     `Source title: ${src.title}`,
     `Source tags: ${src.tags.join(", ") || "(none)"}`,
@@ -154,17 +162,19 @@ export function buildReoptimizePrompt(
   announcement: string,
   ratio: AspectRatio,
   cfg: Pick<Config, "CHANNEL_NAME" | "CHANNEL_CONTEXT" | "CONTENT_LANGUAGE" | "CTA_TEXT" | "CTA_LINKS">,
+  channelOverride?: string,
 ): string {
   const format = ratio === "9:16" ? "YouTube Shorts (vertical, 9:16)" : "standard YouTube video (16:9)";
+  const channelName = (channelOverride || cfg.CHANNEL_NAME || "").trim();
   const shortRule =
     ratio === "9:16"
       ? "Total title length MUST be 50-60 characters including trailing ' #Shorts' (never exceed 65 chars)."
       : "Total title length MUST be 50-60 characters (never cut off on mobile).";
   return [
-    "You are an expert YouTube growth & SEO strategist (100/100 vidIQ/TubeBuddy score + high CTR).",
+    "Act as a Senior YouTube SEO Expert (100/100 vidIQ/TubeBuddy score + high CTR) who builds viral packaging.",
     "Task: Re-optimize an ALREADY-UPLOADED YouTube video for a NEW ANNOUNCEMENT / UPDATE hook without changing its core topic.",
     `Format: ${format}. Output language: ${src.language ?? cfg.CONTENT_LANGUAGE}.`,
-    cfg.CHANNEL_NAME ? `Channel: ${cfg.CHANNEL_NAME}.` : "",
+    channelName ? `Target YouTube Channel: "${channelName}".` : "",
     cfg.CHANNEL_CONTEXT ? `Channel context: ${cfg.CHANNEL_CONTEXT}` : "",
     "",
     `New Announcement / Update Hook: ${announcement.trim()}`,
@@ -174,10 +184,13 @@ export function buildReoptimizePrompt(
     `- title: START verbatim with mainKeyword, then blend the new announcement hook/curiosity. ${shortRule}`,
     "- description: First 2 lines (<= 150 chars total) MUST include exact title, mainKeyword, and the new announcement naturally. Then a 150-250 word paragraph weaving tags[1..6] naturally. End with 3-5 relevant #hashtags.",
     "- tags: 12-18 high-intent search phrases (350-450 chars total), tags[0] = mainKeyword, tags[1..5] = title chunks + announcement/long-tail terms.",
-    "- thumbnailHeadline: 2-4 punchy Curiosity Gap words reflecting the NEW announcement (do NOT repeat title words).",
+    "- thumbnailHeadline: 2-4 punchy words for the ornate thumbnail banner reflecting the NEW announcement.",
+    "- thumbnailSubtitle: 3-6 word secondary ribbon line.",
+    "- thumbnailBadge: 2-4 word top-right seal text.",
+    "- thumbnailBenefits: 4 short 2-3 word benefit labels for the bottom golden icon medallions.",
     "- subject: main subject in English (1-4 words).",
     "- imageQueries: 3-5 English Wikimedia Commons search phrases if artwork is needed.",
-    "- visualDirection: Rule of 3 Elements — 1 expressive focal subject, 1 clean dark high-contrast background, room for 2-4 word bold yellow/white text. NO text, letters, logos, or watermarks.",
+    "- visualDirection: Rich ornate devotional/cinematic scene (radiant golden temple, glowing halo, diyas, dramatic lighting, zero text or watermarks).",
     "",
     `Current video title: ${src.title}`,
     `Current tags: ${src.tags.join(", ") || "(none)"}`,
@@ -232,12 +245,30 @@ export function normalizeMetadata(raw: Partial<GeneratedMetadata>, src: SourceMe
   description = clampBytes(description, LIMITS.description);
 
   const thumbnailHeadline = normalizeHeadline(raw.thumbnailHeadline ?? "", title.replace(/#\w+/g, "").split(/\s+/).slice(0, 4).join(" "));
+  const thumbnailSubtitle = stripAngle(raw.thumbnailSubtitle ?? "").replace(/\s+/g, " ").trim().slice(0, 80) || undefined;
+  const thumbnailBadge = stripAngle(raw.thumbnailBadge ?? "").replace(/\s+/g, " ").trim().slice(0, 48) || undefined;
+  const thumbnailBenefits = (raw.thumbnailBenefits ?? [])
+    .map((b) => stripAngle(String(b)).replace(/\s+/g, " ").trim().slice(0, 32))
+    .filter(Boolean)
+    .slice(0, 4);
   const visualDirection =
     (raw.visualDirection ?? "").trim() ||
     `Cinematic abstract artwork evoking the mood of "${src.title}", deep gradient colours, soft volumetric light, rich detail, no text.`;
   const imageQueries = (raw.imageQueries ?? []).map((q) => stripAngle(String(q)).replace(/\s+/g, " ").trim()).filter(Boolean).slice(0, 5);
   if (subject && !imageQueries.length) imageQueries.push(`${subject} painting`, subject);
-  return { ...(mainKeyword ? { mainKeyword } : {}), title, description, tags, thumbnailHeadline, visualDirection, subject, imageQueries };
+  return {
+    ...(mainKeyword ? { mainKeyword } : {}),
+    title,
+    description,
+    tags,
+    thumbnailHeadline,
+    ...(thumbnailSubtitle ? { thumbnailSubtitle } : {}),
+    ...(thumbnailBadge ? { thumbnailBadge } : {}),
+    ...(thumbnailBenefits.length ? { thumbnailBenefits } : {}),
+    visualDirection,
+    subject,
+    imageQueries,
+  };
 }
 
 /** Without an AI subject, detect the deity from the source title/tags so the free Commons poster still shows the right god. */
@@ -260,14 +291,14 @@ export class MetadataGenerator {
     private readonly log: Logger,
   ) {}
 
-  async generate(src: SourceMetadata, ratio: AspectRatio, transcript?: string): Promise<GeneratedMetadata> {
-    const prompt = buildPrompt(src, ratio, this.cfg, transcript);
+  async generate(src: SourceMetadata, ratio: AspectRatio, transcript?: string, channelName?: string): Promise<GeneratedMetadata> {
+    const prompt = buildPrompt(src, ratio, this.cfg, transcript, channelName);
     return this.completeMetadata(prompt, src, ratio);
   }
 
   /** Re-optimize an already-uploaded video's Title, Description, Tags, and Thumbnail Headline for a new announcement. */
-  async reoptimize(src: SourceMetadata, announcement: string, ratio: AspectRatio): Promise<GeneratedMetadata> {
-    const prompt = buildReoptimizePrompt(src, announcement, ratio, this.cfg);
+  async reoptimize(src: SourceMetadata, announcement: string, ratio: AspectRatio, channelName?: string): Promise<GeneratedMetadata> {
+    const prompt = buildReoptimizePrompt(src, announcement, ratio, this.cfg, channelName);
     const meta = await this.completeMetadata(prompt, src, ratio, () => fallbackReoptimize(src, announcement, ratio, this.cfg));
     return meta;
   }
@@ -349,7 +380,7 @@ function pickTyped(v: unknown): Partial<GeneratedMetadata> {
   if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("LLM returned JSON that is not an object");
   const o = v as Record<string, unknown>;
   const out: Record<string, unknown> = {};
-  for (const k of ["mainKeyword", "title", "description", "thumbnailHeadline", "visualDirection", "subject"]) if (typeof o[k] === "string") out[k] = o[k];
-  for (const k of ["tags", "imageQueries"]) if (Array.isArray(o[k])) out[k] = (o[k] as unknown[]).filter((x): x is string => typeof x === "string");
+  for (const k of ["mainKeyword", "title", "description", "thumbnailHeadline", "thumbnailSubtitle", "thumbnailBadge", "visualDirection", "subject"]) if (typeof o[k] === "string") out[k] = o[k];
+  for (const k of ["tags", "imageQueries", "thumbnailBenefits"]) if (Array.isArray(o[k])) out[k] = (o[k] as unknown[]).filter((x): x is string => typeof x === "string");
   return out as Partial<GeneratedMetadata>;
 }

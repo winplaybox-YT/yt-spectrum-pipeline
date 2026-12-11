@@ -84,8 +84,8 @@ async function main() {
       };
       if (values.studio) {
         const st = loadStudioRequest(path.resolve(values.studio));
-        req = { ...req, urls: [st.url], ratio: (values.ratio as EnqueueRequest["ratio"]) ?? st.ratio, studio: { options: st.options, posterFile: st.posterFile, thumbnailFile: st.thumbnailFile } };
-        logger.info({ request: st.options.request, poster: st.posterFile ? "user" : "generated", thumbnail: st.thumbnailFile ? "user" : "generated" }, "studio request");
+        req = { ...req, urls: [st.url], ratio: (values.ratio as EnqueueRequest["ratio"]) ?? st.ratio, studio: { options: st.options, posterFile: st.posterFile, thumbnailFile: st.thumbnailFile, logoFile: st.logoFile } };
+        logger.info({ request: st.options.request, poster: st.posterFile ? "user" : "generated", thumbnail: st.thumbnailFile ? "user" : "generated", logo: st.logoFile ? "user" : "default" }, "studio request");
       }
       if (!req.urls.length) throw new Error("run: give at least one URL (or --batch)");
       const orch = new PipelineOrchestrator(cfg, logger);

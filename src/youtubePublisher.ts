@@ -175,6 +175,14 @@ export class YouTubePublisher {
 
   /** Single 1-unit videos.list lookup to verify upload status and fetch current snippet, status, stats, and thumbnails. */
   async inspectVideo(videoId: string): Promise<InspectedYouTubeVideo> {
+    if (!this.cachedChannelId && typeof this.yt.channels?.list === "function") {
+      try {
+        const ch = await this.yt.channels.list({ part: ["id"], mine: true });
+        this.cachedChannelId = ch.data.items?.[0]?.id ?? this.cachedChannelId;
+      } catch {
+        /* non-fatal: keep videos.list lookup working even without channels.list */
+      }
+    }
     const res = await deferOnQuota(
       () => this.yt.videos.list({ part: ["snippet", "status", "statistics", "contentDetails"], id: [videoId] }),
       this.cfg.YT_RECOVERY_INTERVAL_MS,

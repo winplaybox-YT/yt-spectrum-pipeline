@@ -46,7 +46,11 @@
       <div class="col-main">
         <div>
           <div class="eyebrow">STEP 1 OF 5</div>
-          <h1 class="h-lg">Content kiska hai, aur kya chahiye?</h1>
+          <h1 class="h-lg">Channel chuno, content batao, URL daalo</h1>
+        </div>
+        <div class="field g10">
+          <label class="label" for="channel">YouTube Channel</label>
+          <select id="channel" class="input"></select>
         </div>
         <div class="field">
           <div class="label">Main kaun hoon</div>
@@ -113,10 +117,30 @@
             <div class="opts sm mode" data-kind="mode"><button data-v="mine" class="on">Meri image</button><button data-v="auto">Workflow banaye</button></div>
           </div>
           <div class="mine">
-            <div class="field"><label class="label" for="headline">Thumbnail pe text</label><input id="headline" class="input" /></div>
+            <div class="field g8">
+              <button id="brandOn" type="button" class="toggle on" aria-pressed="true">Thumbnail me Channel Name &amp; Logo add karo</button>
+              <div id="brandFields" class="row2 tight">
+                <div class="field g6"><label class="label xs muted" for="brandName">Channel Name (Thumbnail par)</label><input id="brandName" class="input sm" placeholder="DIGITAL IMMORTALS" /></div>
+                <div class="field g6">
+                  <div class="label xs muted">Channel Logo (optional)</div>
+                  <div class="row">
+                    <input id="logoInput" type="file" accept="image/jpeg,image/png,image/webp" hidden />
+                    <button id="logoPick" type="button" class="btn-ghost">Upload logo</button>
+                    <img id="logoPreview" class="logo-mini hidden" alt="Channel logo" />
+                    <button id="logoClear" type="button" class="btn-ghost hidden">Hatao</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="field"><label class="label" for="headline">Thumbnail pe main text (Plaque headline)</label><input id="headline" class="input" /></div>
+            <div class="row2 tight">
+              <div class="field g6"><label class="label xs muted" for="thumbSubtitle">Subtitle ribbon</label><input id="thumbSubtitle" class="input sm" placeholder="माँ लक्ष्मी का दिव्य स्तोत्र" /></div>
+              <div class="field g6"><label class="label xs muted" for="thumbBadge">Top-right golden badge</label><input id="thumbBadge" class="input sm" placeholder="संपूर्ण पाठ एवं शुभ फल" /></div>
+            </div>
+            <div class="field g6"><label class="label xs muted" for="thumbBenefits">4 Benefit icons (comma se alag likho)</label><input id="thumbBenefits" class="input sm" placeholder="धन प्राप्ति, सुख समृद्धि, सकारात्मक ऊर्जा, मानसिक शांति" /></div>
             <div class="field">
-              <div class="between"><div class="label">AI image prompt</div><button class="btn-ghost copy" data-copy="thumbPrompt">Copy prompt</button></div>
-              <textarea id="thumbPrompt" class="promptbox" rows="6"></textarea>
+              <div class="between"><div class="label">AI image prompt (SS2 / SS3 Ornate High-CTR Style)</div><button class="btn-ghost copy" data-copy="thumbPrompt">Copy prompt</button></div>
+              <textarea id="thumbPrompt" class="promptbox" rows="9"></textarea>
             </div>
             <div class="drop"><input type="file" accept="image/jpeg,image/png,image/webp" hidden />
               <div class="drop-empty"><div class="drop-title">Thumbnail yahan drop karo</div><div class="small muted">JPG, PNG ya WebP, 10 MB tak</div><button class="btn-primary sm pick">Choose file</button></div>
@@ -221,6 +245,16 @@
           <div class="field"><div class="label">Tags</div><div id="tagChips" class="tagchips"></div><input id="tagInput" class="input" placeholder="Tag likho aur Enter dabao (khaali = AI tags)" /><div class="hint xs" id="tagCount"></div></div>
         </div>
         <div class="col-side">
+          <div class="card" id="seoScoreCard">
+            <div class="between"><div class="card-title">YouTube SEO Score</div><span id="seoScoreVal" class="yt-badge ok">Auto 100/100</span></div>
+            <div class="seo-bar"><i id="seoBar"></i></div>
+            <div id="seoBreakdown" class="checks"></div>
+            <div class="row">
+              <button class="btn-primary sm" id="autoSeoBtn" type="button">Auto-Optimize 100/100</button>
+              <button class="btn-ghost" id="copySeoPromptBtn" type="button">Copy Senior SEO Prompt</button>
+            </div>
+            <div id="seoPromptMsg" class="msg"></div>
+          </div>
           <div class="card"><div class="card-title">Pre-publish check</div><div id="checks" class="checks"></div></div>
           <div class="card kv2">
             <div><span class="muted">Category</span><span id="catLabel">Music</span></div>
@@ -244,7 +278,7 @@
       <p class="lead sm">Workflow render karega, YouTube par upload karega, thumbnail lagayega aur tumhare chune hue time par publish karega.</p>
       <div class="split tight">
         <div class="col-main g24">
-          <div class="field g10"><label class="label" for="channel">Channel</label><select id="channel" class="input"></select></div>
+          <div class="card plain between"><span>Target Channel: <b id="pubChannelLabel">-</b></span><button class="btn-ghost" type="button" data-go="1">Step 1 me badlo</button></div>
           <div class="field g10"><div class="label">Kab</div><div class="opts" id="when" data-kind="amber"><button data-v="now">Abhi</button><button data-v="schedule" class="on">Schedule</button><button data-v="auto">Auto slots</button></div></div>
           <div id="whenBox" class="row2">
             <div class="field g6"><label for="atDate" class="label sm muted">Date</label><input id="atDate" class="input" type="date" /></div>

@@ -39,6 +39,12 @@ export interface ThumbnailProps {
   ratio: Ratio;
   imageSrc: string;
   headline: string;
+  subtitle?: string;
+  badgeText?: string;
+  benefits?: string[];
+  channelName?: string;
+  channelLogoSrc?: string;
+  showChannelBrand?: boolean;
   accentFrom: string;
   accentTo: string;
   [key: string]: unknown;

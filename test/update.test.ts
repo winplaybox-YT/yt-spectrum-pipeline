@@ -186,4 +186,48 @@ describe("existing YouTube video inspect, re-optimize & update queue", () => {
     expect(st.options.announcement).toBe("New Hook");
     expect(st.options.generateThumbnail).toBe(true);
   });
+
+  it("distinguishes owned channel video vs third-party source video and finds prior Studio usage", async () => {
+    const dir = tmp("hist-");
+    const orch = new PipelineOrchestrator(loadConfig({ DATA_DIR: dir, WORK_DIR: dir, YT_CLIENT_ID: "id", YT_CLIENT_SECRET: "sec", YT_REFRESH_TOKEN: "ref" } as NodeJS.ProcessEnv), logger);
+    (orch as unknown as { publisher: unknown }).publisher = new YouTubePublisher(
+      loadConfig({ DATA_DIR: dir, WORK_DIR: dir, YT_CLIENT_ID: "id", YT_CLIENT_SECRET: "sec", YT_REFRESH_TOKEN: "ref" } as NodeJS.ProcessEnv),
+      logger,
+    );
+    const pub = (orch as unknown as { publisher: { yt: unknown } }).publisher;
+    pub.yt = {
+      channels: { list: async () => ({ data: { items: [{ id: "UC_MY_CHANNEL" }] } }) },
+      videos: {
+        list: async ({ id }: { id: string[] }) => ({
+          data: {
+            items: [
+              {
+                id: id[0],
+                snippet: {
+                  channelId: id[0] === "myvideo1234" ? "UC_MY_CHANNEL" : "UC_OTHER_SOURCE",
+                  channelTitle: id[0] === "myvideo1234" ? "My Channel" : "Sattva Sandesh",
+                  title: "Video",
+                },
+                status: { privacyStatus: "public" },
+                contentDetails: { duration: "PT45S" },
+              },
+            ],
+          },
+        }),
+      },
+    };
+
+    const other = await orch.inspectYouTubeVideo("https://www.youtube.com/shorts/glbxPOwNhuc");
+    expect(other.ownedByChannel).toBe(false);
+    expect(other.channelTitle).toBe("Sattva Sandesh");
+
+    const mine = await orch.inspectYouTubeVideo("https://youtu.be/myvideo1234");
+    expect(mine.ownedByChannel).toBe(true);
+
+    const [job] = await orch.enqueue({ urls: ["https://www.youtube.com/shorts/glbxPOwNhuc"], ratio: "9:16" });
+    orch.store.setState(job!.id, "published", { youtubeVideoId: "myvideo1234", youtubeUrl: "https://youtu.be/myvideo1234" });
+    const hist = orch.findStudioHistory("glbxPOwNhuc");
+    expect(hist).toHaveLength(1);
+    expect(hist[0]).toMatchObject({ state: "published", youtubeVideoId: "myvideo1234", youtubeUrl: "https://youtu.be/myvideo1234" });
+  });
 });

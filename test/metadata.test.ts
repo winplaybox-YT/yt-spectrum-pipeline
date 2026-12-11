@@ -153,15 +153,24 @@ describe("SEO & deity prompt improvements", () => {
     const prompt = buildPrompt(src, "9:16", { CHANNEL_NAME: "WinPlayBox", CHANNEL_CONTEXT: "", CONTENT_LANGUAGE: "hi", CTA_TEXT: "", CTA_LINKS: "" }, "जय महाकाल जय महाकाल अकाल मृत्यु वो मरे");
     expect(prompt).toContain("Actual video audio transcript / lyrics:");
     expect(prompt).toContain("जय महाकाल");
+    expect(prompt).toContain("Senior YouTube SEO Expert");
     expect(prompt).toContain("50-60 characters");
     expect(prompt).toContain("350-450 characters");
-    expect(prompt).toContain("Rule of 3 Elements");
+    expect(prompt).toContain("thumbnailBenefits");
     expect(slugifyKeyword("Mahakal Chalisa Lyrics #Shorts")).toBe("mahakal-chalisa-lyrics");
   });
 
-  it("keeps mainKeyword at tags[0] when returned by AI", () => {
+  it("keeps mainKeyword at tags[0] and SS2/SS3 thumbnail fields when returned by AI", () => {
     const m = normalizeMetadata(
-      { mainKeyword: "mahakal chalisa lyrics", title: "Mahakal Chalisa Lyrics | अकाल मृत्यु से रक्षा #Shorts", tags: ["lord shiva bhajan"] },
+      {
+        mainKeyword: "mahakal chalisa lyrics",
+        title: "Mahakal Chalisa Lyrics | अकाल मृत्यु से रक्षा #Shorts",
+        tags: ["lord shiva bhajan"],
+        thumbnailHeadline: "श्री महाकाल चालीसा",
+        thumbnailSubtitle: "अकाल मृत्यु से रक्षा",
+        thumbnailBadge: "संपूर्ण पाठ",
+        thumbnailBenefits: ["संकट रक्षा", "सकारात्मक ऊर्जा", "आत्मबल", "मानसिक शांति"],
+      },
       src,
       "9:16",
       cfg,
@@ -169,5 +178,8 @@ describe("SEO & deity prompt improvements", () => {
     expect(m.mainKeyword).toBe("mahakal chalisa lyrics");
     expect(m.tags[0]).toBe("mahakal chalisa lyrics");
     expect(m.title.startsWith("Mahakal Chalisa Lyrics")).toBe(true);
+    expect(m.thumbnailSubtitle).toBe("अकाल मृत्यु से रक्षा");
+    expect(m.thumbnailBadge).toBe("संपूर्ण पाठ");
+    expect(m.thumbnailBenefits).toHaveLength(4);
   });
 });

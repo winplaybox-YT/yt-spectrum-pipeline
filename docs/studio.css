@@ -240,6 +240,7 @@ footer { text-align: center; color: var(--muted); font-size: 12px; padding: 8px 
 /* existing video inspection & Current vs. New optimization */
 .yt-badge { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; border: 1px solid var(--line2); color: var(--muted); }
 .yt-badge.ok { border-color: var(--teal); background: var(--teal-bg); color: var(--teal); }
+.yt-badge.warn { border-color: var(--amber); background: var(--amber-bg); color: var(--amber); }
 .yt-badge.bad { border-color: var(--red); background: rgba(255, 107, 107, 0.12); color: var(--red); }
 .settings-box summary { cursor: pointer; list-style: none; }
 .input.sm { min-height: 38px; padding: 0 12px; font-size: 13px; }
@@ -247,4 +248,7 @@ footer { text-align: center; color: var(--muted); font-size: 12px; padding: 8px 
 .cur-thumb-wrap { border-radius: 10px; overflow: hidden; background: #000; border: 1px solid var(--line); }
 .cur-thumb { display: block; width: 100%; max-height: 240px; object-fit: contain; }
 .cur-desc { max-height: 120px; overflow-y: auto; white-space: pre-wrap; padding: 10px 12px; border-radius: 8px; background: var(--bg); border: 1px solid var(--line); }
+.logo-mini { width: 36px; height: 36px; border-radius: 8px; object-fit: cover; border: 1px solid var(--amber); background: #000; }
+.seo-bar { height: 8px; border-radius: 999px; background: var(--line); overflow: hidden; }
+.seo-bar i { display: block; height: 100%; width: 0; border-radius: inherit; background: var(--teal); transition: width 0.35s ease; }
 @media (max-width: 900px) { .cmp-grid { grid-template-columns: 1fr; } }

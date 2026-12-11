@@ -27,6 +27,11 @@ const RequestSchema = z.object({
   categoryId: z.string().max(16).optional(),
   generateThumbnail: z.boolean().optional(),
   thumbnailHeadline: z.string().max(120).optional(),
+  thumbnailSubtitle: z.string().max(140).optional(),
+  thumbnailBadge: z.string().max(80).optional(),
+  thumbnailBenefits: z.array(z.string().max(60)).max(6).optional(),
+  channelName: z.string().max(80).optional(),
+  showChannelBrand: z.boolean().optional(),
   thumbnailBaseUrl: z.string().url().optional(),
   ratio: z.enum(["auto", "16:9", "9:16"]).default("auto"),
   title: z.string().max(100).optional(),
@@ -53,12 +58,13 @@ export interface StudioRequest {
   options: StudioOptions;
   posterFile?: string;
   thumbnailFile?: string;
+  logoFile?: string;
 }
 
-const IMAGE = /^(poster|thumbnail)\.(jpe?g|png|webp)$/i;
+const IMAGE = /^(poster|thumbnail|logo)\.(jpe?g|png|webp)$/i;
 const blank = (s?: string) => (s?.trim() ? s.trim() : undefined);
 
-/** Read a studio request folder: request.json + optional poster.(jpg|png|webp) / thumbnail.(jpg|png|webp). */
+/** Read a studio request folder: request.json + optional poster / thumbnail / logo.(jpg|png|webp). */
 export function loadStudioRequest(dir: string): StudioRequest {
   const raw = RequestSchema.parse(JSON.parse(fs.readFileSync(path.join(dir, "request.json"), "utf8")));
   const files = fs.readdirSync(dir).filter((f) => IMAGE.test(f));
@@ -68,12 +74,15 @@ export function loadStudioRequest(dir: string): StudioRequest {
   };
   const posterFile = find("poster");
   const thumbnailFile = find("thumbnail");
+  const logoFile = find("logo");
   const tags = raw.tags?.map((t) => t.trim()).filter(Boolean);
+  const benefits = raw.thumbnailBenefits?.map((b) => b.trim()).filter(Boolean);
   return {
     url: raw.url,
     ratio: raw.ratio,
     posterFile,
     thumbnailFile,
+    logoFile,
     options: {
       request: path.basename(path.resolve(dir)),
       mode: raw.mode,
@@ -82,6 +91,11 @@ export function loadStudioRequest(dir: string): StudioRequest {
       categoryId: blank(raw.categoryId),
       generateThumbnail: raw.generateThumbnail,
       thumbnailHeadline: blank(raw.thumbnailHeadline),
+      thumbnailSubtitle: blank(raw.thumbnailSubtitle),
+      thumbnailBadge: blank(raw.thumbnailBadge),
+      thumbnailBenefits: benefits?.length ? benefits : undefined,
+      channelName: blank(raw.channelName),
+      showChannelBrand: raw.showChannelBrand,
       thumbnailBaseUrl: blank(raw.thumbnailBaseUrl),
       title: blank(raw.title),
       description: blank(raw.description),
@@ -101,6 +115,7 @@ export function loadStudioRequest(dir: string): StudioRequest {
       aiDisclosure: raw.aiDisclosure,
       userPoster: !!posterFile,
       userThumbnail: !!thumbnailFile,
+      ...(logoFile ? { userLogo: true } : {}),
     },
   };
 }

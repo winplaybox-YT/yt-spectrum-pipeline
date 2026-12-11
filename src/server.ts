@@ -93,7 +93,13 @@ export function startServer(cfg: Config, orch: PipelineOrchestrator, log: Logger
       if (url.pathname === "/youtube/inspect" && (req.method === "GET" || req.method === "POST")) {
         const target = req.method === "GET" ? url.searchParams.get("url") ?? "" : String((JSON.parse(await readBody(req)) as { url?: string }).url ?? "");
         const video = await orch.inspectYouTubeVideo(target);
-        return send(res, video.exists ? 200 : 404, { ok: video.exists, video, ...(video.exists ? {} : { error: "Not Found / Invalid URL" }) });
+        const studioHistory = orch.findStudioHistory(video.videoId);
+        return send(res, video.exists ? 200 : 404, {
+          ok: video.exists,
+          video,
+          studioHistory,
+          ...(video.exists ? {} : { error: "Not Found / Invalid URL" }),
+        });
       }
       if (url.pathname === "/youtube/reoptimize" && req.method === "POST") {
         const body = JSON.parse(await readBody(req)) as { url?: string; announcement?: string; ratio?: RatioOption; current?: Record<string, unknown> };

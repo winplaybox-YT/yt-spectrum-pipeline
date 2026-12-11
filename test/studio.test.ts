@@ -24,10 +24,12 @@ describe("studio request", () => {
     const dir = tmp("req-");
     fs.writeFileSync(path.join(dir, "request.json"), JSON.stringify({ url: "https://youtu.be/aaaaaaaaaaa", title: "  ", tags: ["a", " ", "b"], spectrumStyle: "dots", privacy: "unlisted" }));
     await solid(path.join(dir, "poster.png"), 10, 10, { r: 0, g: 0, b: 0 });
+    await solid(path.join(dir, "logo.png"), 10, 10, { r: 255, g: 200, b: 0 });
     const r = loadStudioRequest(dir);
     expect(r.posterFile).toMatch(/poster\.png$/);
+    expect(r.logoFile).toMatch(/logo\.png$/);
     expect(r.thumbnailFile).toBeUndefined();
-    expect(r.options).toMatchObject({ title: undefined, tags: ["a", "b"], spectrumStyle: "dots", privacy: "unlisted", userPoster: true, userThumbnail: false });
+    expect(r.options).toMatchObject({ title: undefined, tags: ["a", "b"], spectrumStyle: "dots", privacy: "unlisted", userPoster: true, userThumbnail: false, userLogo: true });
     fs.writeFileSync(path.join(dir, "request.json"), JSON.stringify({ url: "https://youtu.be/aaaaaaaaaaa", spectrumStyle: "laser" }));
     expect(() => loadStudioRequest(dir)).toThrow();
   });
