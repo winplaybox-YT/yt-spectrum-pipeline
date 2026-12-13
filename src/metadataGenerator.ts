@@ -263,15 +263,18 @@ export function seoSections(raw: Partial<GeneratedMetadata>, ctx: { song?: strin
   const name = d?.en.replace(/^(Lord|Maa|Shri) /, "").replace(/ (Dev|Ji|Baba)$/, "").toLowerCase();
   const song = (ctx.song || (name ? `${name} bhajan` : ctx.tags[0]) || "bhakti song").toLowerCase();
   const day = d?.day?.en;
-  const latin = (x: string) => /^[\p{Script=Latin}\p{N}\s'&.-]+$/u.test(x);
+  const latin = (x: string) => x.length <= 48 && /^[\p{Script=Latin}\p{N}\s'&.-]+$/u.test(x);
 
   const topics = uniq([
-    ...(raw.topics ?? []).map(clean),
+    ...(raw.topics ?? []).map(clean).filter((t) => t.length <= 80),
     `${titleCase(song)} – full audio with lyrics`,
     ...(d ? [`${d.hiName} की महिमा और कृपा`, `मंत्र: ${d.mantra}`, `${d.benefits.join(", ")} के लिए श्रवण`] : []),
     ...(d?.day ? [`${d.day.hi} (${titleCase(d.day.en)}) को सुनने का महत्व`] : []),
     "ध्यान, पूजा और मन की शांति के लिए भक्ति संगीत",
     "Morning and evening prayer listening",
+    "Lyrics, meaning and the right time to listen",
+    "भक्ति संगीत से सकारात्मक ऊर्जा",
+    "Daily puja and meditation playlist",
   ]).slice(0, SECTIONS.topics[1]);
 
   const base = [song, ...(name && name !== song ? [name] : [])];
@@ -282,6 +285,7 @@ export function seoSections(raw: Partial<GeneratedMetadata>, ctx: { song?: strin
     ...(name ? [`${name} bhajan`, `${name} aarti`, `${name} mantra`, `${name} chalisa`, `${name} stuti`, `${name} songs`, `${name} bhakti song`, `jai ${name}`, `${name} ji ke bhajan`, `${name} mantra jaap`, `${name} status`, `${name} new bhajan`] : []),
     ...(day ? [`${day} special bhajan`, `${day} bhajan`, `${day} ${name} bhajan`] : []),
     "bhakti song", "devotional song hindi", "hindi bhajan", "morning bhajan", "bhajan with lyrics", "superhit bhajan", "spiritual music", "peaceful bhajan", "mantra for peace", "bhakti sangeet", "devotional music", "aarti sangrah", "bhajan sandhya",
+    "bhakti geet", "hindi devotional songs", "bhajan lyrics hindi", "bhajan status", "bhakti status", "satsang bhajan", "kirtan", "dhun", "prarthana", "bhakti ras", "sanatan bhajan", "puja bhajan",
   ]).slice(0, SECTIONS.keywords[1]);
 
   const hashtags = uniq([
@@ -291,7 +295,7 @@ export function seoSections(raw: Partial<GeneratedMetadata>, ctx: { song?: strin
     ...keywords.map((k) => `#${pascal(k)}`),
     "#Bhakti", "#Bhajan", "#Devotional", "#Sanatan", "#SanatanDharma", "#HinduDharma", "#Spiritual", "#Mantra", "#Aarti", "#BhaktiSong", "#Peace", "#Meditation", "#Hindu", "#Prayer",
   ])
-    .filter((h) => /^#[\p{Script=Latin}\p{N}]{2,40}$/u.test(h))
+    .filter((h) => /^#[\p{Script=Latin}\p{N}]{2,32}$/u.test(h))
     .slice(0, SECTIONS.hashtags[1]);
 
   const q = (s: string) => [`${s} lyrics`, `${s} ke fayde`, `${s} kab sune`, `${s} kaise padhe`, `${s} in hindi`, `${s} full`, `${s} audio`, `${s} mp3`, `${s} path vidhi`, `${s} meaning`, `${s} fast`, `${s} morning`, `${s} status video`, `${s} shorts`, `${s} new`, `best ${s}`];
@@ -301,6 +305,7 @@ export function seoSections(raw: Partial<GeneratedMetadata>, ctx: { song?: strin
     ...(name ? [`${name} ko prasann kaise kare`, `${name} ki puja vidhi`, `${name} ke upay`, `${name} ki kripa`, `${name} mantra jaap`, `${name} aarti lyrics`, `${name} ke bhajan`, `${name} mantra benefits`] : []),
     ...(day ? [`${day} ko kya sune`, `${day} vrat bhajan`, `${day} ki aarti`] : []),
     "bhajan for peace", "morning bhakti song", "subah ke bhajan", "shaam ki aarti", "mann ki shanti ke liye bhajan", "sukoon wale bhajan", "nonstop bhajan",
+    "bhajan lyrics in hindi", "best bhajan for morning", "bhakti song lyrics", "bhajan kab sune", "roj sunne wale bhajan", "puja ke samay bhajan", "ghar me sukh shanti ke bhajan", "dhyan ke liye music", "meditation bhajan", "new bhakti song", "bhakti status video", "devotional songs hindi lyrics", "nonstop bhakti songs", "aarti sangrah lyrics", "sandhya aarti", "prarthana song", "satsang bhajan lyrics", "kirtan bhajan", "shanti mantra",
   ]).slice(0, SECTIONS.queries[1]);
 
   const disclaimer = [
@@ -319,16 +324,20 @@ const renderSections = (s: SeoSections) =>
     s.disclaimer,
   ].join("\n\n");
 
+const MIN_HOOK_BYTES = 300;
+
 /** Appends the sections, trimming the lists to their minimum sizes and then the hook text so everything fits the budget. */
 export function withSeoSections(description: string, s: SeoSections): string {
-  if (/Expanded Keywords/i.test(description)) return description;
+  if (/Expanded Keywords/i.test(description) && /Disclaimer/i.test(description)) return description;
   const fit = (head: string, sec: SeoSections) => `${head}\n\n${renderSections(sec)}`;
   const sec = { ...s };
   const over = () => Buffer.byteLength(fit(description, sec)) > SECTIONS.budget;
   for (const [k, min] of [["queries", SECTIONS.queries[0]], ["keywords", SECTIONS.keywords[0]], ["hashtags", SECTIONS.hashtags[0]], ["topics", SECTIONS.topics[0]]] as const)
     while (over() && sec[k].length > min) sec[k] = sec[k].slice(0, -1);
-  const room = SECTIONS.budget - Buffer.byteLength(renderSections(sec)) - 2;
-  return fit(clampBytes(description, Math.max(room, 600)), sec);
+  const room = () => SECTIONS.budget - Buffer.byteLength(renderSections(sec)) - 2;
+  // Unusually long phrases: drop list items rather than let the final clamp cut off the disclaimer.
+  for (const k of ["queries", "keywords", "hashtags", "topics"] as const) while (room() < MIN_HOOK_BYTES && sec[k].length > 1) sec[k] = sec[k].slice(0, -1);
+  return fit(clampBytes(description, Math.max(room(), MIN_HOOK_BYTES)), sec);
 }
 
 export function normalizeMetadata(raw: Partial<GeneratedMetadata>, src: SourceMetadata, ratio: AspectRatio, cfg: Pick<Config, "CTA_TEXT" | "CTA_LINKS"> & Partial<Pick<Config, "CHANNEL_NAME">>): GeneratedMetadata {

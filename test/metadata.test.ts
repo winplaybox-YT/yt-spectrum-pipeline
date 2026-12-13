@@ -218,5 +218,29 @@ describe("description SEO sections", () => {
     expect(m.description).toContain("ashtakam kab padhe");
     expect(normalizeMetadata({ description: m.description }, lakshmi, "16:9", cfg).description.match(/Expanded Keywords/g)).toHaveLength(1);
   });
-});
 
+  it("fills every list to its minimum for a tagless song with no known deity", () => {
+    const m = normalizeMetadata({}, { ...src, title: "Mann Ki Shanti", description: "", tags: [] }, "16:9", cfg);
+    const topics = m.description.split("Topics Covered in this Video:")[1]!.split("\n\n")[0]!.trim().split("\n");
+    expect(topics.length).toBeGreaterThanOrEqual(5);
+    expect(count(m.description, "Expanded Keywords:")).toBeGreaterThanOrEqual(30);
+    expect(count(m.description, "Queries:")).toBeGreaterThanOrEqual(40);
+    expect(m.description.match(/^#\S+$/gm)!.length).toBeGreaterThanOrEqual(30);
+  });
+
+  it("keeps the disclaimer when the AI returns very long phrases", () => {
+    const long = (n: number, p: string) => Array.from({ length: n }, (_, i) => `${p} ${i} ${"word ".repeat(8)}`.trim());
+    const m = normalizeMetadata(
+      { subject: "Maa Lakshmi", description: "श्री महालक्ष्मी अष्टकम् ".repeat(300), topics: Array.from({ length: 7 }, (_, i) => `${i} ${"महालक्ष्मी ".repeat(7)}`), keywords: long(40, "kw"), queries: long(50, "q"), hashtags: long(40, "tag") },
+      lakshmi, "9:16", cfg,
+    );
+    expect(m.description).toContain("we do not guarantee any result");
+    expect(Buffer.byteLength(m.description)).toBeLessThanOrEqual(5000);
+  });
+
+  it("adds the sections when the source only has a keyword list", () => {
+    const m = normalizeMetadata({ subject: "Maa Lakshmi", description: "Mahalakshmi stuti\n\nExpanded Keywords:\nlakshmi" }, lakshmi, "9:16", cfg);
+    expect(m.description).toContain("Queries:");
+    expect(m.description).toContain("Disclaimer:");
+  });
+});
