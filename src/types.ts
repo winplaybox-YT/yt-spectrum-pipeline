@@ -44,6 +44,11 @@ export interface GeneratedMetadata {
   subject?: string;
   /** English search phrases for a freely licensed reference image of the subject. */
   imageQueries?: string[];
+  /** AI suggestions for the description's SEO sections (filled from the song and deity when missing). */
+  topics?: string[];
+  keywords?: string[];
+  hashtags?: string[];
+  queries?: string[];
 }
 
 export interface CaptionWord {

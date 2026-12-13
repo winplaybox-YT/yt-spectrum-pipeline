@@ -183,3 +183,96 @@ describe("SEO & deity prompt improvements", () => {
     expect(m.thumbnailBenefits).toHaveLength(4);
   });
 });
+
+describe("description SEO sections", () => {
+  const lakshmi = { ...src, title: "श्री महालक्ष्मी अष्टकम् | Mahalakshmi Ashtakam #shorts", description: "माँ लक्ष्मी की कृपा पाने के लिए सुनें।", tags: ["mahalakshmi ashtakam", "lakshmi stotram"] };
+  const count = (desc: string, header: string) => desc.split(header)[1]!.split("\n\n")[0]!.trim().split("\n").length;
+
+  it("adds topics, 30-40 keywords, 30-40 hashtags, 40-50 stacked queries and a disclaimer within 5000 bytes", () => {
+    const m = normalizeMetadata({ subject: "Maa Lakshmi" }, lakshmi, "9:16", { ...cfg, CHANNEL_NAME: "Digital Immortals" });
+    expect(m.description).toContain("Topics Covered in this Video");
+    expect(m.description).toContain("ॐ श्रीं महालक्ष्म्यै नमः");
+    expect(count(m.description, "Expanded Keywords:")).toBeGreaterThanOrEqual(30);
+    expect(count(m.description, "Expanded Keywords:")).toBeLessThanOrEqual(40);
+    expect(count(m.description, "Queries:")).toBeGreaterThanOrEqual(40);
+    expect(count(m.description, "Queries:")).toBeLessThanOrEqual(50);
+    const tags = m.description.match(/^#\S+$/gm)!;
+    expect(tags.length).toBeGreaterThanOrEqual(30);
+    expect(tags.length).toBeLessThanOrEqual(40);
+    expect(tags).toContain("#DigitalImmortals");
+    expect(m.description).toContain("Disclaimer:");
+    expect(Buffer.byteLength(m.description)).toBeLessThanOrEqual(4600);
+    expect(m.description.indexOf("Mahalakshmi Ashtakam")).toBeLessThan(200);
+  });
+
+  it("keeps the sections and trims the hook when the AI description is very long", () => {
+    const m = normalizeMetadata({ subject: "Maa Lakshmi", description: "लक्ष्मी ".repeat(600) }, lakshmi, "16:9", cfg);
+    expect(Buffer.byteLength(m.description)).toBeLessThanOrEqual(4600);
+    expect(count(m.description, "Queries:")).toBeGreaterThanOrEqual(40);
+    expect(m.description).toContain("Disclaimer:");
+  });
+
+  it("uses the AI's lists first and does not add sections twice", () => {
+    const m = normalizeMetadata({ subject: "Maa Lakshmi", keywords: ["lakshmi ashtakam lyrics"], queries: ["ashtakam kab padhe"] }, lakshmi, "16:9", cfg);
+    expect(m.description.split("Expanded Keywords:")[1]!.trim().startsWith("lakshmi ashtakam lyrics")).toBe(true);
+    expect(m.description).toContain("ashtakam kab padhe");
+    expect(normalizeMetadata({ description: m.description }, lakshmi, "16:9", cfg).description.match(/Expanded Keywords/g)).toHaveLength(1);
+  });
+
+  it("fills every list to its minimum for a tagless song with no known deity", () => {
+    const m = normalizeMetadata({}, { ...src, title: "Mann Ki Shanti", description: "", tags: [] }, "16:9", cfg);
+    const topics = m.description.split("Topics Covered in this Video:")[1]!.split("\n\n")[0]!.trim().split("\n");
+    expect(topics.length).toBeGreaterThanOrEqual(5);
+    expect(count(m.description, "Expanded Keywords:")).toBeGreaterThanOrEqual(30);
+    expect(count(m.description, "Queries:")).toBeGreaterThanOrEqual(40);
+    expect(m.description.match(/^#\S+$/gm)!.length).toBeGreaterThanOrEqual(30);
+  });
+
+  it("keeps the disclaimer when the AI returns very long phrases", () => {
+    const long = (n: number, p: string) => Array.from({ length: n }, (_, i) => `${p} ${i} ${"word ".repeat(8)}`.trim());
+    const m = normalizeMetadata(
+      { subject: "Maa Lakshmi", description: "श्री महालक्ष्मी अष्टकम् ".repeat(300), topics: Array.from({ length: 7 }, (_, i) => `${i} ${"महालक्ष्मी ".repeat(7)}`), keywords: long(40, "kw"), queries: long(50, "q"), hashtags: long(40, "tag") },
+      lakshmi, "9:16", cfg,
+    );
+    expect(m.description).toContain("we do not guarantee any result");
+    expect(Buffer.byteLength(m.description)).toBeLessThanOrEqual(5000);
+  });
+
+  it("adds the sections when the source only has a keyword list", () => {
+    const m = normalizeMetadata({ subject: "Maa Lakshmi", description: "Mahalakshmi stuti\n\nExpanded Keywords:\nlakshmi" }, lakshmi, "9:16", cfg);
+    expect(m.description).toContain("Queries:");
+    expect(m.description).toContain("Disclaimer:");
+  });
+
+  it("replaces old sections instead of stacking them when re-optimizing", () => {
+    const first = normalizeMetadata({ subject: "Maa Lakshmi" }, lakshmi, "9:16", cfg).description;
+    const again = normalizeMetadata({ subject: "Maa Lakshmi", description: `New hook\n\n${first}` }, lakshmi, "9:16", cfg).description;
+    expect(again.split("Expanded Keywords:").length).toBe(2);
+    expect(again.split("Disclaimer:").length).toBe(2);
+    const partial = normalizeMetadata({ subject: "Maa Lakshmi", description: "Hook\n\nExpanded Keywords:\nold one" }, lakshmi, "9:16", cfg).description;
+    expect(partial).not.toContain("old one");
+  });
+
+  it("keeps the artwork credit, creator disclaimers and handles CRLF when re-optimizing", () => {
+    const credit = 'Image: "Lakshmi.jpg" by Raja Ravi Varma, Public domain, via Wikimedia Commons (https://commons.wikimedia.org/wiki/File:Lakshmi.jpg)';
+    const first = normalizeMetadata({ subject: "Maa Lakshmi" }, lakshmi, "9:16", cfg).description;
+    const old = `${"लंबा विवरण ".repeat(400)}\n\nDisclaimer: lyrics used with permission\n\n${first}\n\n${credit}`.replace(/\n/g, "\r\n");
+    const again = normalizeMetadata({ subject: "Maa Lakshmi", description: old }, lakshmi, "9:16", cfg).description;
+    expect(again).toContain(credit);
+    expect(again.split("Expanded Keywords:").length).toBe(2);
+    expect(Buffer.byteLength(again)).toBeLessThanOrEqual(5000);
+    const short = normalizeMetadata({ subject: "Maa Lakshmi", description: `Hook\r\n\r\nDisclaimer: lyrics used with permission\r\n\r\n${first.replace(/\n/g, "\r\n")}` }, lakshmi, "9:16", cfg).description;
+    expect(short).toContain("lyrics used with permission");
+    expect(short.split("Disclaimer:").length).toBe(3);
+  });
+
+  it("moves only the credit line and drops a shortened generated disclaimer", () => {
+    const credit = 'Image: "Lakshmi.jpg" by Raja Ravi Varma, Public domain, via Wikimedia Commons (https://commons.wikimedia.org/wiki/File:Lakshmi.jpg)';
+    const first = normalizeMetadata({ subject: "Maa Lakshmi" }, lakshmi, "9:16", cfg).description;
+    const cut = first.slice(0, first.indexOf("This video is for"));
+    const again = normalizeMetadata({ subject: "Maa Lakshmi", description: `My intro prose\n${credit}\n\n${cut}` }, lakshmi, "9:16", cfg).description;
+    expect(again.indexOf("My intro prose")).toBeLessThan(again.indexOf("Topics Covered"));
+    expect(again.endsWith(credit)).toBe(true);
+    expect(again.split("Disclaimer:").length).toBe(2);
+  });
+});
