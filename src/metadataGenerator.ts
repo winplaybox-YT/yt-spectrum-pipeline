@@ -309,12 +309,13 @@ export function seoSections(raw: Partial<GeneratedMetadata>, ctx: { song?: strin
     "bhajan lyrics in hindi", "best bhajan for morning", "bhakti song lyrics", "bhajan kab sune", "roj sunne wale bhajan", "puja ke samay bhajan", "ghar me sukh shanti ke bhajan", "dhyan ke liye music", "meditation bhajan", "new bhakti song", "bhakti status video", "devotional songs hindi lyrics", "nonstop bhakti songs", "aarti sangrah lyrics", "sandhya aarti", "prarthana song", "satsang bhajan lyrics", "kirtan bhajan", "shanti mantra",
   ]).slice(0, SECTIONS.queries[1]);
 
-  const disclaimer = [
-    "Disclaimer: यह वीडियो केवल भक्ति और आध्यात्मिक उद्देश्य के लिए है। This video is for devotional and spiritual purposes only.",
-    "The information shared is based on religious beliefs and traditions; we do not guarantee any result. All rights to the original music and lyrics belong to their respective owners.",
-  ].join("\n");
-  return { topics, keywords, hashtags, queries, disclaimer };
+  return { topics, keywords, hashtags, queries, disclaimer: DISCLAIMER };
 }
+
+const DISCLAIMER = [
+  "Disclaimer: यह वीडियो केवल भक्ति और आध्यात्मिक उद्देश्य के लिए है। This video is for devotional and spiritual purposes only.",
+  "The information shared is based on religious beliefs and traditions; we do not guarantee any result. All rights to the original music and lyrics belong to their respective owners.",
+].join("\n");
 
 const renderSections = (s: SeoSections) =>
   [
@@ -331,14 +332,17 @@ const MIN_HOOK_BYTES = 300;
 export function stripSeoSections(description: string): string {
   const generated = (p: string) => {
     const lines = p.trim().split("\n");
-    return /Topics Covered in this Video|Expanded Keywords|^\W*Queries:/i.test(lines[0] ?? "") || /^Disclaimer:/i.test(lines[0] ?? "") || (lines.length > 1 && lines.every((l) => /^#\S+$/.test(l.trim())));
+    return /Topics Covered in this Video|Expanded Keywords|^\W*Queries:/i.test(lines[0] ?? "") || p.trim() === DISCLAIMER || (lines.length > 1 && lines.every((l) => /^#\S+$/.test(l.trim())));
   };
-  return description.split(/\n{2,}/).filter((p) => !generated(p)).join("\n\n").trim();
+  return description.replace(/\r\n?/g, "\n").split(/\n[ \t]*\n/).filter((p) => !generated(p)).join("\n\n").trim();
 }
 
 /** Appends the sections, trimming the lists to their minimum sizes and then the hook text so everything fits the budget. */
 export function withSeoSections(description: string, s: SeoSections): string {
-  description = stripSeoSections(description);
+  const paras = stripSeoSections(description).split("\n\n");
+  const isCredit = (p: string) => /via Wikimedia Commons/.test(p);
+  const credits = paras.filter(isCredit).join("\n\n");
+  description = paras.filter((p) => !isCredit(p)).join("\n\n");
   const fit = (head: string, sec: SeoSections) => `${head}\n\n${renderSections(sec)}`;
   const sec = { ...s };
   const over = () => Buffer.byteLength(fit(description, sec)) > SECTIONS.budget;
@@ -348,7 +352,8 @@ export function withSeoSections(description: string, s: SeoSections): string {
   // Unusually long phrases: drop list items rather than let the final clamp cut off the disclaimer.
   const hook = Math.min(MIN_HOOK_BYTES, Buffer.byteLength(description));
   for (const k of ["queries", "keywords", "hashtags", "topics"] as const) while (room() < hook && sec[k].length > 1) sec[k] = sec[k].slice(0, -1);
-  return fit(clampBytes(description, Math.max(room(), hook)), sec);
+  const out = fit(clampBytes(description, Math.max(room(), hook)), sec);
+  return credits ? `${out}\n\n${credits}` : out;
 }
 
 export function normalizeMetadata(raw: Partial<GeneratedMetadata>, src: SourceMetadata, ratio: AspectRatio, cfg: Pick<Config, "CTA_TEXT" | "CTA_LINKS"> & Partial<Pick<Config, "CHANNEL_NAME">>): GeneratedMetadata {

@@ -252,4 +252,17 @@ describe("description SEO sections", () => {
     const partial = normalizeMetadata({ subject: "Maa Lakshmi", description: "Hook\n\nExpanded Keywords:\nold one" }, lakshmi, "9:16", cfg).description;
     expect(partial).not.toContain("old one");
   });
+
+  it("keeps the artwork credit, creator disclaimers and handles CRLF when re-optimizing", () => {
+    const credit = 'Image: "Lakshmi.jpg" by Raja Ravi Varma, Public domain, via Wikimedia Commons (https://commons.wikimedia.org/wiki/File:Lakshmi.jpg)';
+    const first = normalizeMetadata({ subject: "Maa Lakshmi" }, lakshmi, "9:16", cfg).description;
+    const old = `${"लंबा विवरण ".repeat(400)}\n\nDisclaimer: lyrics used with permission\n\n${first}\n\n${credit}`.replace(/\n/g, "\r\n");
+    const again = normalizeMetadata({ subject: "Maa Lakshmi", description: old }, lakshmi, "9:16", cfg).description;
+    expect(again).toContain(credit);
+    expect(again.split("Expanded Keywords:").length).toBe(2);
+    expect(Buffer.byteLength(again)).toBeLessThanOrEqual(5000);
+    const short = normalizeMetadata({ subject: "Maa Lakshmi", description: `Hook\r\n\r\nDisclaimer: lyrics used with permission\r\n\r\n${first.replace(/\n/g, "\r\n")}` }, lakshmi, "9:16", cfg).description;
+    expect(short).toContain("lyrics used with permission");
+    expect(short.split("Disclaimer:").length).toBe(3);
+  });
 });
