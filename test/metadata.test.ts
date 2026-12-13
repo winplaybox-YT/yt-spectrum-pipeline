@@ -243,4 +243,13 @@ describe("description SEO sections", () => {
     expect(m.description).toContain("Queries:");
     expect(m.description).toContain("Disclaimer:");
   });
+
+  it("replaces old sections instead of stacking them when re-optimizing", () => {
+    const first = normalizeMetadata({ subject: "Maa Lakshmi" }, lakshmi, "9:16", cfg).description;
+    const again = normalizeMetadata({ subject: "Maa Lakshmi", description: `New hook\n\n${first}` }, lakshmi, "9:16", cfg).description;
+    expect(again.split("Expanded Keywords:").length).toBe(2);
+    expect(again.split("Disclaimer:").length).toBe(2);
+    const partial = normalizeMetadata({ subject: "Maa Lakshmi", description: "Hook\n\nExpanded Keywords:\nold one" }, lakshmi, "9:16", cfg).description;
+    expect(partial).not.toContain("old one");
+  });
 });

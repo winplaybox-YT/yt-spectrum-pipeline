@@ -278,7 +278,7 @@ export function seoSections(raw: Partial<GeneratedMetadata>, ctx: { song?: strin
   ]).slice(0, SECTIONS.topics[1]);
 
   const base = [song, ...(name && name !== song ? [name] : [])];
-  const keywords = uniq([
+  const keywordPool = uniq([
     ...(raw.keywords ?? []).map((k) => clean(k).replace(/^#/, "").toLowerCase()).filter(latin),
     ...ctx.tags.filter((t) => t !== "shorts" && latin(t)),
     song, `${song} lyrics`, `${song} in hindi`, `${song} full`, `${song} with lyrics`, `${song} path`, `${song} benefits`, `${song} audio`, `${song} fast`, `${song} status`,
@@ -286,13 +286,14 @@ export function seoSections(raw: Partial<GeneratedMetadata>, ctx: { song?: strin
     ...(day ? [`${day} special bhajan`, `${day} bhajan`, `${day} ${name} bhajan`] : []),
     "bhakti song", "devotional song hindi", "hindi bhajan", "morning bhajan", "bhajan with lyrics", "superhit bhajan", "spiritual music", "peaceful bhajan", "mantra for peace", "bhakti sangeet", "devotional music", "aarti sangrah", "bhajan sandhya",
     "bhakti geet", "hindi devotional songs", "bhajan lyrics hindi", "bhajan status", "bhakti status", "satsang bhajan", "kirtan", "dhun", "prarthana", "bhakti ras", "sanatan bhajan", "puja bhajan",
-  ]).slice(0, SECTIONS.keywords[1]);
+  ]);
+  const keywords = keywordPool.slice(0, SECTIONS.keywords[1]);
 
   const hashtags = uniq([
     ...(raw.hashtags ?? []).map((h) => `#${pascal(h.replace(/^#/, ""))}`),
     ...(ctx.shorts ? ["#Shorts"] : []),
     ...(ctx.channel ? [`#${pascal(ctx.channel)}`] : []),
-    ...keywords.map((k) => `#${pascal(k)}`),
+    ...keywordPool.map((k) => `#${pascal(k)}`),
     "#Bhakti", "#Bhajan", "#Devotional", "#Sanatan", "#SanatanDharma", "#HinduDharma", "#Spiritual", "#Mantra", "#Aarti", "#BhaktiSong", "#Peace", "#Meditation", "#Hindu", "#Prayer",
   ])
     .filter((h) => /^#[\p{Script=Latin}\p{N}]{2,32}$/u.test(h))
@@ -326,9 +327,18 @@ const renderSections = (s: SeoSections) =>
 
 const MIN_HOOK_BYTES = 300;
 
+/** Removes previously generated (or partial) section paragraphs so re-optimizing never stacks two copies. */
+export function stripSeoSections(description: string): string {
+  const generated = (p: string) => {
+    const lines = p.trim().split("\n");
+    return /Topics Covered in this Video|Expanded Keywords|^\W*Queries:/i.test(lines[0] ?? "") || /^Disclaimer:/i.test(lines[0] ?? "") || (lines.length > 1 && lines.every((l) => /^#\S+$/.test(l.trim())));
+  };
+  return description.split(/\n{2,}/).filter((p) => !generated(p)).join("\n\n").trim();
+}
+
 /** Appends the sections, trimming the lists to their minimum sizes and then the hook text so everything fits the budget. */
 export function withSeoSections(description: string, s: SeoSections): string {
-  if (/Expanded Keywords/i.test(description) && /Disclaimer/i.test(description)) return description;
+  description = stripSeoSections(description);
   const fit = (head: string, sec: SeoSections) => `${head}\n\n${renderSections(sec)}`;
   const sec = { ...s };
   const over = () => Buffer.byteLength(fit(description, sec)) > SECTIONS.budget;
@@ -336,8 +346,9 @@ export function withSeoSections(description: string, s: SeoSections): string {
     while (over() && sec[k].length > min) sec[k] = sec[k].slice(0, -1);
   const room = () => SECTIONS.budget - Buffer.byteLength(renderSections(sec)) - 2;
   // Unusually long phrases: drop list items rather than let the final clamp cut off the disclaimer.
-  for (const k of ["queries", "keywords", "hashtags", "topics"] as const) while (room() < MIN_HOOK_BYTES && sec[k].length > 1) sec[k] = sec[k].slice(0, -1);
-  return fit(clampBytes(description, Math.max(room(), MIN_HOOK_BYTES)), sec);
+  const hook = Math.min(MIN_HOOK_BYTES, Buffer.byteLength(description));
+  for (const k of ["queries", "keywords", "hashtags", "topics"] as const) while (room() < hook && sec[k].length > 1) sec[k] = sec[k].slice(0, -1);
+  return fit(clampBytes(description, Math.max(room(), hook)), sec);
 }
 
 export function normalizeMetadata(raw: Partial<GeneratedMetadata>, src: SourceMetadata, ratio: AspectRatio, cfg: Pick<Config, "CTA_TEXT" | "CTA_LINKS"> & Partial<Pick<Config, "CHANNEL_NAME">>): GeneratedMetadata {
