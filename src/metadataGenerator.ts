@@ -332,17 +332,17 @@ const MIN_HOOK_BYTES = 300;
 export function stripSeoSections(description: string): string {
   const generated = (p: string) => {
     const lines = p.trim().split("\n");
-    return /Topics Covered in this Video|Expanded Keywords|^\W*Queries:/i.test(lines[0] ?? "") || p.trim() === DISCLAIMER || (lines.length > 1 && lines.every((l) => /^#\S+$/.test(l.trim())));
+    return /Topics Covered in this Video|Expanded Keywords|^\W*Queries:/i.test(lines[0] ?? "") || p.trim().startsWith(DISCLAIMER.slice(0, 40)) || (lines.length > 1 && lines.every((l) => /^#\S+$/.test(l.trim())));
   };
   return description.replace(/\r\n?/g, "\n").split(/\n[ \t]*\n/).filter((p) => !generated(p)).join("\n\n").trim();
 }
 
 /** Appends the sections, trimming the lists to their minimum sizes and then the hook text so everything fits the budget. */
 export function withSeoSections(description: string, s: SeoSections): string {
-  const paras = stripSeoSections(description).split("\n\n");
-  const isCredit = (p: string) => /via Wikimedia Commons/.test(p);
-  const credits = paras.filter(isCredit).join("\n\n");
-  description = paras.filter((p) => !isCredit(p)).join("\n\n");
+  const lines = stripSeoSections(description).split("\n");
+  const isCredit = (l: string) => /^Image: .*via Wikimedia Commons/.test(l.trim());
+  const credits = lines.filter(isCredit).join("\n");
+  description = lines.filter((l) => !isCredit(l)).join("\n").replace(/\n{3,}/g, "\n\n").trim();
   const fit = (head: string, sec: SeoSections) => `${head}\n\n${renderSections(sec)}`;
   const sec = { ...s };
   const over = () => Buffer.byteLength(fit(description, sec)) > SECTIONS.budget;

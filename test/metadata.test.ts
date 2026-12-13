@@ -265,4 +265,14 @@ describe("description SEO sections", () => {
     expect(short).toContain("lyrics used with permission");
     expect(short.split("Disclaimer:").length).toBe(3);
   });
+
+  it("moves only the credit line and drops a shortened generated disclaimer", () => {
+    const credit = 'Image: "Lakshmi.jpg" by Raja Ravi Varma, Public domain, via Wikimedia Commons (https://commons.wikimedia.org/wiki/File:Lakshmi.jpg)';
+    const first = normalizeMetadata({ subject: "Maa Lakshmi" }, lakshmi, "9:16", cfg).description;
+    const cut = first.slice(0, first.indexOf("This video is for"));
+    const again = normalizeMetadata({ subject: "Maa Lakshmi", description: `My intro prose\n${credit}\n\n${cut}` }, lakshmi, "9:16", cfg).description;
+    expect(again.indexOf("My intro prose")).toBeLessThan(again.indexOf("Topics Covered"));
+    expect(again.endsWith(credit)).toBe(true);
+    expect(again.split("Disclaimer:").length).toBe(2);
+  });
 });
