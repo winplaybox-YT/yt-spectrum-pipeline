@@ -183,3 +183,40 @@ describe("SEO & deity prompt improvements", () => {
     expect(m.thumbnailBenefits).toHaveLength(4);
   });
 });
+
+describe("description SEO sections", () => {
+  const lakshmi = { ...src, title: "श्री महालक्ष्मी अष्टकम् | Mahalakshmi Ashtakam #shorts", description: "माँ लक्ष्मी की कृपा पाने के लिए सुनें।", tags: ["mahalakshmi ashtakam", "lakshmi stotram"] };
+  const count = (desc: string, header: string) => desc.split(header)[1]!.split("\n\n")[0]!.trim().split("\n").length;
+
+  it("adds topics, 30-40 keywords, 30-40 hashtags, 40-50 stacked queries and a disclaimer within 5000 bytes", () => {
+    const m = normalizeMetadata({ subject: "Maa Lakshmi" }, lakshmi, "9:16", { ...cfg, CHANNEL_NAME: "Digital Immortals" });
+    expect(m.description).toContain("Topics Covered in this Video");
+    expect(m.description).toContain("ॐ श्रीं महालक्ष्म्यै नमः");
+    expect(count(m.description, "Expanded Keywords:")).toBeGreaterThanOrEqual(30);
+    expect(count(m.description, "Expanded Keywords:")).toBeLessThanOrEqual(40);
+    expect(count(m.description, "Queries:")).toBeGreaterThanOrEqual(40);
+    expect(count(m.description, "Queries:")).toBeLessThanOrEqual(50);
+    const tags = m.description.match(/^#\S+$/gm)!;
+    expect(tags.length).toBeGreaterThanOrEqual(30);
+    expect(tags.length).toBeLessThanOrEqual(40);
+    expect(tags).toContain("#DigitalImmortals");
+    expect(m.description).toContain("Disclaimer:");
+    expect(Buffer.byteLength(m.description)).toBeLessThanOrEqual(4600);
+    expect(m.description.indexOf("Mahalakshmi Ashtakam")).toBeLessThan(200);
+  });
+
+  it("keeps the sections and trims the hook when the AI description is very long", () => {
+    const m = normalizeMetadata({ subject: "Maa Lakshmi", description: "लक्ष्मी ".repeat(600) }, lakshmi, "16:9", cfg);
+    expect(Buffer.byteLength(m.description)).toBeLessThanOrEqual(4600);
+    expect(count(m.description, "Queries:")).toBeGreaterThanOrEqual(40);
+    expect(m.description).toContain("Disclaimer:");
+  });
+
+  it("uses the AI's lists first and does not add sections twice", () => {
+    const m = normalizeMetadata({ subject: "Maa Lakshmi", keywords: ["lakshmi ashtakam lyrics"], queries: ["ashtakam kab padhe"] }, lakshmi, "16:9", cfg);
+    expect(m.description.split("Expanded Keywords:")[1]!.trim().startsWith("lakshmi ashtakam lyrics")).toBe(true);
+    expect(m.description).toContain("ashtakam kab padhe");
+    expect(normalizeMetadata({ description: m.description }, lakshmi, "16:9", cfg).description.match(/Expanded Keywords/g)).toHaveLength(1);
+  });
+});
+

@@ -1,7 +1,7 @@
 import type { Config } from "./config.js";
 import type { Logger } from "./logger.js";
 import { fetchWithTimeout, jsonOrThrow } from "./lib/http.js";
-import { DEITIES, deityQueries, findDeity } from "./deities.js";
+import { DEITIES, type Deity, deityQueries, findDeity } from "./deities.js";
 import { creatorComplete, creatorRequest } from "./lib/creator.js";
 import { geminiGenerate } from "./lib/gemini.js";
 import { PermanentError } from "./lib/retry.js";
@@ -23,6 +23,10 @@ const SCHEMA = {
     visualDirection: { type: "string" },
     subject: { type: "string" },
     imageQueries: { type: "array", items: { type: "string" } },
+    topics: { type: "array", items: { type: "string" } },
+    keywords: { type: "array", items: { type: "string" } },
+    hashtags: { type: "array", items: { type: "string" } },
+    queries: { type: "array", items: { type: "string" } },
   },
   required: ["mainKeyword", "title", "description", "tags", "thumbnailHeadline", "visualDirection", "subject", "imageQueries"],
 } as const;
@@ -53,9 +57,13 @@ export function buildPrompt(
     `- title: START the title verbatim with mainKeyword (front-loaded), then add curiosity, benefit, or emotional hook. ${shortRule} No ALL CAPS sentences, no clickbait lies, do not copy the source title verbatim.`,
     "- description:",
     "  * First 2 lines (within the first 150 characters total): MUST naturally include the EXACT title AND mainKeyword verbatim (visible above the fold).",
-    "  * Body: write a 150-250 word natural, engaging paragraph explaining the video's actual content, meaning, or lyrics (weave tags[1..6] naturally into sentences; NO robotic keyword stuffing).",
+    "  * Body: write an 80-150 word natural, engaging paragraph explaining the video's actual content, meaning, or lyrics (weave tags[1..6] naturally into sentences; NO robotic keyword stuffing).",
     "  * Add chapter timestamps ONLY if the source description has real timestamps.",
-    `  * Include a brief channel invite${channelName ? ` for "${channelName}"` : ""} and end with 3-5 relevant #hashtags. Max 4500 characters.`,
+    `  * Include a brief channel invite${channelName ? ` for "${channelName}"` : ""}. Max 1500 characters: Topics, Expanded Keywords, Queries, hashtags and a Disclaimer are appended from the fields below (YouTube allows 5000 bytes; Devanagari is 3 bytes per letter).`,
+    "- topics: 5-7 short lines for \"Topics Covered in this Video\", specific to this audio (song name, deity, mantra, meaning, benefits, when to listen).",
+    "- keywords: 35-40 expanded search keywords in Latin script as people type them (song name variants, deity + bhajan/aarti/mantra/stuti, lyrics, benefits, weekday).",
+    "- hashtags: 35-40 hashtags in CamelCase Latin script without spaces, e.g. \"#ShivChalisa\".",
+    "- queries: 45-50 short real YouTube search queries (2-6 words, Latin script/Hinglish), e.g. \"shiv chalisa ke fayde\".",
     "- tags: 12-18 high-intent search phrases, lowercase, no '#', no commas inside a tag.",
     "  * tags[0] MUST be the exact mainKeyword.",
     "  * tags[1..5] MUST be shorter title chunks and realistic long-tail YouTube search phrases viewers type.",
@@ -226,7 +234,104 @@ export function slugifyKeyword(input: string, fallback = "video"): string {
   return slug || fallback;
 }
 
-export function normalizeMetadata(raw: Partial<GeneratedMetadata>, src: SourceMetadata, ratio: AspectRatio, cfg: Pick<Config, "CTA_TEXT" | "CTA_LINKS">): GeneratedMetadata {
+/** Description sections after the hook; sized to leave room for the artwork credit within YouTube's 5000-byte limit. */
+export const SECTIONS = { budget: 4600, topics: [5, 7], keywords: [30, 40], hashtags: [30, 40], queries: [40, 50] } as const;
+
+export interface SeoSections {
+  topics: string[];
+  keywords: string[];
+  hashtags: string[];
+  queries: string[];
+  disclaimer: string;
+}
+
+const clean = (s: string) => stripAngle(s).replace(/[\r\n]+/g, " ").replace(/\s+/g, " ").trim();
+const uniq = (xs: string[]) => {
+  const seen = new Set<string>();
+  return xs.filter((x) => {
+    const k = x.toLowerCase();
+    if (!x || seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+};
+const pascal = (s: string) => s.replace(/[^\p{L}\p{N}\s]/gu, " ").split(/\s+/).filter(Boolean).map((w) => w[0]!.toUpperCase() + w.slice(1)).join("");
+
+/** Topics, 30-40 keywords, 30-40 hashtags, 40-50 queries and a disclaimer: the AI's lists first, filled from the song, deity and tags. */
+export function seoSections(raw: Partial<GeneratedMetadata>, ctx: { song?: string; tags: string[]; deity?: Deity; channel?: string; shorts: boolean }): SeoSections {
+  const d = ctx.deity;
+  const name = d?.en.replace(/^(Lord|Maa|Shri) /, "").replace(/ (Dev|Ji|Baba)$/, "").toLowerCase();
+  const song = (ctx.song || (name ? `${name} bhajan` : ctx.tags[0]) || "bhakti song").toLowerCase();
+  const day = d?.day?.en;
+  const latin = (x: string) => /^[\p{Script=Latin}\p{N}\s'&.-]+$/u.test(x);
+
+  const topics = uniq([
+    ...(raw.topics ?? []).map(clean),
+    `${titleCase(song)} – full audio with lyrics`,
+    ...(d ? [`${d.hiName} की महिमा और कृपा`, `मंत्र: ${d.mantra}`, `${d.benefits.join(", ")} के लिए श्रवण`] : []),
+    ...(d?.day ? [`${d.day.hi} (${titleCase(d.day.en)}) को सुनने का महत्व`] : []),
+    "ध्यान, पूजा और मन की शांति के लिए भक्ति संगीत",
+    "Morning and evening prayer listening",
+  ]).slice(0, SECTIONS.topics[1]);
+
+  const base = [song, ...(name && name !== song ? [name] : [])];
+  const keywords = uniq([
+    ...(raw.keywords ?? []).map((k) => clean(k).replace(/^#/, "").toLowerCase()).filter(latin),
+    ...ctx.tags.filter((t) => t !== "shorts" && latin(t)),
+    song, `${song} lyrics`, `${song} in hindi`, `${song} full`, `${song} with lyrics`, `${song} path`, `${song} benefits`, `${song} audio`, `${song} fast`, `${song} status`,
+    ...(name ? [`${name} bhajan`, `${name} aarti`, `${name} mantra`, `${name} chalisa`, `${name} stuti`, `${name} songs`, `${name} bhakti song`, `jai ${name}`, `${name} ji ke bhajan`, `${name} mantra jaap`, `${name} status`, `${name} new bhajan`] : []),
+    ...(day ? [`${day} special bhajan`, `${day} bhajan`, `${day} ${name} bhajan`] : []),
+    "bhakti song", "devotional song hindi", "hindi bhajan", "morning bhajan", "bhajan with lyrics", "superhit bhajan", "spiritual music", "peaceful bhajan", "mantra for peace", "bhakti sangeet", "devotional music", "aarti sangrah", "bhajan sandhya",
+  ]).slice(0, SECTIONS.keywords[1]);
+
+  const hashtags = uniq([
+    ...(raw.hashtags ?? []).map((h) => `#${pascal(h.replace(/^#/, ""))}`),
+    ...(ctx.shorts ? ["#Shorts"] : []),
+    ...(ctx.channel ? [`#${pascal(ctx.channel)}`] : []),
+    ...keywords.map((k) => `#${pascal(k)}`),
+    "#Bhakti", "#Bhajan", "#Devotional", "#Sanatan", "#SanatanDharma", "#HinduDharma", "#Spiritual", "#Mantra", "#Aarti", "#BhaktiSong", "#Peace", "#Meditation", "#Hindu", "#Prayer",
+  ])
+    .filter((h) => /^#[\p{Script=Latin}\p{N}]{2,40}$/u.test(h))
+    .slice(0, SECTIONS.hashtags[1]);
+
+  const q = (s: string) => [`${s} lyrics`, `${s} ke fayde`, `${s} kab sune`, `${s} kaise padhe`, `${s} in hindi`, `${s} full`, `${s} audio`, `${s} mp3`, `${s} path vidhi`, `${s} meaning`, `${s} fast`, `${s} morning`, `${s} status video`, `${s} shorts`, `${s} new`, `best ${s}`];
+  const queries = uniq([
+    ...(raw.queries ?? []).map((x) => clean(x).toLowerCase()).filter(latin),
+    ...base.flatMap(q),
+    ...(name ? [`${name} ko prasann kaise kare`, `${name} ki puja vidhi`, `${name} ke upay`, `${name} ki kripa`, `${name} mantra jaap`, `${name} aarti lyrics`, `${name} ke bhajan`, `${name} mantra benefits`] : []),
+    ...(day ? [`${day} ko kya sune`, `${day} vrat bhajan`, `${day} ki aarti`] : []),
+    "bhajan for peace", "morning bhakti song", "subah ke bhajan", "shaam ki aarti", "mann ki shanti ke liye bhajan", "sukoon wale bhajan", "nonstop bhajan",
+  ]).slice(0, SECTIONS.queries[1]);
+
+  const disclaimer = [
+    "Disclaimer: यह वीडियो केवल भक्ति और आध्यात्मिक उद्देश्य के लिए है। This video is for devotional and spiritual purposes only.",
+    "The information shared is based on religious beliefs and traditions; we do not guarantee any result. All rights to the original music and lyrics belong to their respective owners.",
+  ].join("\n");
+  return { topics, keywords, hashtags, queries, disclaimer };
+}
+
+const renderSections = (s: SeoSections) =>
+  [
+    `🕉️ Topics Covered in this Video:\n${s.topics.map((t) => `• ${t}`).join("\n")}`,
+    `🔑 Expanded Keywords:\n${s.keywords.join("\n")}`,
+    `🔍 Queries:\n${s.queries.join("\n")}`,
+    s.hashtags.join("\n"),
+    s.disclaimer,
+  ].join("\n\n");
+
+/** Appends the sections, trimming the lists to their minimum sizes and then the hook text so everything fits the budget. */
+export function withSeoSections(description: string, s: SeoSections): string {
+  if (/Expanded Keywords/i.test(description)) return description;
+  const fit = (head: string, sec: SeoSections) => `${head}\n\n${renderSections(sec)}`;
+  const sec = { ...s };
+  const over = () => Buffer.byteLength(fit(description, sec)) > SECTIONS.budget;
+  for (const [k, min] of [["queries", SECTIONS.queries[0]], ["keywords", SECTIONS.keywords[0]], ["hashtags", SECTIONS.hashtags[0]], ["topics", SECTIONS.topics[0]]] as const)
+    while (over() && sec[k].length > min) sec[k] = sec[k].slice(0, -1);
+  const room = SECTIONS.budget - Buffer.byteLength(renderSections(sec)) - 2;
+  return fit(clampBytes(description, Math.max(room, 600)), sec);
+}
+
+export function normalizeMetadata(raw: Partial<GeneratedMetadata>, src: SourceMetadata, ratio: AspectRatio, cfg: Pick<Config, "CTA_TEXT" | "CTA_LINKS"> & Partial<Pick<Config, "CHANNEL_NAME">>): GeneratedMetadata {
   let title = stripAngle(raw.title ?? "").replace(/\s+/g, " ").trim() || stripAngle(src.title);
   if (ratio === "9:16" && !/#shorts/i.test(title)) title = `${clampChars(title, LIMITS.title - 8)} #Shorts`;
   title = clampChars(title, LIMITS.title);
@@ -241,6 +346,8 @@ export function normalizeMetadata(raw: Partial<GeneratedMetadata>, src: SourceMe
   let description = seoDescription(stripAngle(raw.description ?? "").trim() || stripAngle(src.description), keywords);
   const cta = [cfg.CTA_TEXT, ...(cfg.CTA_LINKS?.split(/[\n,]\s*/).filter(Boolean) ?? [])].filter(Boolean).join("\n");
   if (cta && !description.includes(cta)) description = `${description}\n\n${cta}`;
+  const deity = findDeity(subject ?? "") ?? findDeity(src.title);
+  description = withSeoSections(description, seoSections(raw, { song: mainKeyword ?? keywords[0], tags, deity, channel: cfg.CHANNEL_NAME, shorts: ratio === "9:16" }));
   if (ratio === "9:16" && !/#shorts/i.test(description)) description = `${description}\n\n#Shorts`;
   description = clampBytes(description, LIMITS.description);
 
@@ -381,6 +488,6 @@ function pickTyped(v: unknown): Partial<GeneratedMetadata> {
   const o = v as Record<string, unknown>;
   const out: Record<string, unknown> = {};
   for (const k of ["mainKeyword", "title", "description", "thumbnailHeadline", "thumbnailSubtitle", "thumbnailBadge", "visualDirection", "subject"]) if (typeof o[k] === "string") out[k] = o[k];
-  for (const k of ["tags", "imageQueries", "thumbnailBenefits"]) if (Array.isArray(o[k])) out[k] = (o[k] as unknown[]).filter((x): x is string => typeof x === "string");
+  for (const k of ["tags", "imageQueries", "thumbnailBenefits", "topics", "keywords", "hashtags", "queries"]) if (Array.isArray(o[k])) out[k] = (o[k] as unknown[]).filter((x): x is string => typeof x === "string");
   return out as Partial<GeneratedMetadata>;
 }
