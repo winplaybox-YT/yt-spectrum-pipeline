@@ -29,7 +29,11 @@ const bytes = (s) => new TextEncoder().encode(s).length;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---------- Creator backend (creator.winplaybox.in) ----------
-const CREATOR = document.body.dataset.backend === "creator";
+// Root element: <body class="song-studio"> here, or a <div class="song-studio" data-backend="creator"> mounted
+// inside a Creator page, which may also set window.songStudioHost.fetch (its own login + token refresh).
+const ROOT = document.querySelector(".song-studio") || document.body;
+const CREATOR = ROOT.dataset.backend === "creator";
+const HOST = CREATOR ? window.songStudioHost : null;
 const CREATOR_APIS = ["https://creator-api.winplaybox.in", "http://localhost:8000", "http://127.0.0.1:8000"];
 /** Only known Creator API origins: the session token is sent there. */
 const CAPI = (() => {
@@ -69,6 +73,7 @@ async function capiRaw(path, opts = {}) {
   const send = () => {
     const s = creatorSession();
     const admin = adminToken();
+    if (HOST?.fetch) return HOST.fetch(path, { ...opts, cache: "no-store", headers: { ...(admin ? { "X-Admin-Token": admin } : {}), ...(opts.headers || {}) } });
     return fetch(`${CAPI}${path}`, {
       ...opts,
       cache: "no-store",
@@ -77,7 +82,7 @@ async function capiRaw(path, opts = {}) {
     });
   };
   let res = await send();
-  if (res.status === 401 && (await refreshSession())) res = await send();
+  if (res.status === 401 && !HOST?.fetch && (await refreshSession())) res = await send();
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
     const d = body.detail;
@@ -732,7 +737,7 @@ function cleanTopic(title) {
   return String(title || "")
     .replace(/#[^\s#]+/g, "")
     .replace(/\s*[|｜-]\s*[^|｜-]*$/, (m) => (m.length < 28 ? "" : m))
-    .replace(/[^\p{L}\p{N}\s|]/gu, " ")
+    .replace(/[^\p{L}\p{M}\p{N}\s|]/gu, " ")
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -1618,6 +1623,12 @@ $("updateYtBtn").onclick = async () => {
     }
     return;
   }
+  if (CREATOR) {
+    // Creator requests always upload a new video; updating an existing one needs the Pipeline Server.
+    msg.className = "msg bad";
+    msg.textContent = "Creator Studio abhi existing video update nahi karta (naya video upload ho jaata). Settings me Pipeline Server lagao, ya GitHub page Studio se update karo.";
+    return;
+  }
   // Fallback when no direct Pipeline Server is configured: go to Step 5 to submit update-only workflow (no video re-upload)
   go(5);
 };
@@ -1745,7 +1756,7 @@ function buildAuto100SeoPackage() {
   let len = 0;
   for (const t of tagPool) {
     const clean = t.trim();
-    if (!clean || tags.includes(clean)) continue;
+    if (!clean || clean.length > 60 || tags.includes(clean)) continue;
     const cost = clean.length + (/\s/.test(clean) ? 2 : 0) + (tags.length ? 1 : 0);
     if (len + cost > 440) continue;
     tags.push(clean);
