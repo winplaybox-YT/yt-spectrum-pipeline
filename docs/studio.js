@@ -737,7 +737,7 @@ function cleanTopic(title) {
   return String(title || "")
     .replace(/#[^\s#]+/g, "")
     .replace(/\s*[|｜-]\s*[^|｜-]*$/, (m) => (m.length < 28 ? "" : m))
-    .replace(/[^\p{L}\p{N}\s|]/gu, " ")
+    .replace(/[^\p{L}\p{M}\p{N}\s|]/gu, " ")
     .replace(/\s+/g, " ")
     .trim();
 }
