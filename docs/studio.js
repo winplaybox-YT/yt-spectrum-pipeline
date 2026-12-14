@@ -1623,6 +1623,12 @@ $("updateYtBtn").onclick = async () => {
     }
     return;
   }
+  if (CREATOR) {
+    // Creator requests always upload a new video; updating an existing one needs the Pipeline Server.
+    msg.className = "msg bad";
+    msg.textContent = "Creator Studio abhi existing video update nahi karta (naya video upload ho jaata). Settings me Pipeline Server lagao, ya GitHub page Studio se update karo.";
+    return;
+  }
   // Fallback when no direct Pipeline Server is configured: go to Step 5 to submit update-only workflow (no video re-upload)
   go(5);
 };
