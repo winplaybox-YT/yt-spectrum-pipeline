@@ -29,7 +29,11 @@ const bytes = (s) => new TextEncoder().encode(s).length;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---------- Creator backend (creator.winplaybox.in) ----------
-const CREATOR = document.body.dataset.backend === "creator";
+// Root element: <body class="song-studio"> here, or a <div class="song-studio" data-backend="creator"> mounted
+// inside a Creator page, which may also set window.songStudioHost.fetch (its own login + token refresh).
+const ROOT = document.querySelector(".song-studio") || document.body;
+const CREATOR = ROOT.dataset.backend === "creator";
+const HOST = CREATOR ? window.songStudioHost : null;
 const CREATOR_APIS = ["https://creator-api.winplaybox.in", "http://localhost:8000", "http://127.0.0.1:8000"];
 /** Only known Creator API origins: the session token is sent there. */
 const CAPI = (() => {
@@ -69,6 +73,7 @@ async function capiRaw(path, opts = {}) {
   const send = () => {
     const s = creatorSession();
     const admin = adminToken();
+    if (HOST?.fetch) return HOST.fetch(path, { ...opts, cache: "no-store", headers: { ...(admin ? { "X-Admin-Token": admin } : {}), ...(opts.headers || {}) } });
     return fetch(`${CAPI}${path}`, {
       ...opts,
       cache: "no-store",
@@ -77,7 +82,7 @@ async function capiRaw(path, opts = {}) {
     });
   };
   let res = await send();
-  if (res.status === 401 && (await refreshSession())) res = await send();
+  if (res.status === 401 && !HOST?.fetch && (await refreshSession())) res = await send();
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
     const d = body.detail;
