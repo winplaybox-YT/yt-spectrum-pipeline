@@ -1750,7 +1750,7 @@ function buildAuto100SeoPackage() {
   let len = 0;
   for (const t of tagPool) {
     const clean = t.trim();
-    if (!clean || tags.includes(clean)) continue;
+    if (!clean || clean.length > 60 || tags.includes(clean)) continue;
     const cost = clean.length + (/\s/.test(clean) ? 2 : 0) + (tags.length ? 1 : 0);
     if (len + cost > 440) continue;
     tags.push(clean);
