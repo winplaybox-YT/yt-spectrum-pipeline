@@ -1,0 +1,16 @@
+{
+  "assets": {},
+  "attempts": [],
+  "options": {
+    "upload": true
+  },
+  "id": "fcc6117ec8b2a5b5",
+  "idempotencyKey": "fcc6117ec8b2a5b551846981e05c2e215a811c0a97a5d1050054342316ef82ad",
+  "sourceUrl": "https://www.youtube.com/shorts/x4FZgFhkfmw",
+  "ratio": "9:16",
+  "publishAt": "2026-12-21T03:00:00Z",
+  "state": "failed",
+  "failedStage": "audio_ready",
+  "createdAt": "2026-12-17T16:44:32.217Z",
+  "updatedAt": "2026-12-17T16:47:26.781Z"
+}
