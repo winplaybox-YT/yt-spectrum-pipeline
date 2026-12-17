@@ -124,6 +124,7 @@
 .song-studio .kv > div span:last-child { font-weight: 600; text-align: right; }
 .song-studio .kv .teal { color: var(--teal); } .song-studio .kv .amber { color: var(--amber); }
 .song-studio .preview-row { display: flex; gap: 14px; align-items: center; }
+.song-studio .auto-preview { display: block; width: min(100%, 260px); max-height: 360px; object-fit: contain; margin-top: 12px; border-radius: 12px; border: 1px solid rgba(255, 211, 107, .35); background: #05060a; }
 .song-studio .card.preview-row { flex-direction: row; padding: 20px; }
 .song-studio .thumb-ph { width: 96px; height: 54px; border-radius: 8px; background: linear-gradient(135deg, #2b3350, #5a3d6b) center / cover; flex: none; }
 .song-studio .pv:not([src]), .song-studio .pv[src=""] { visibility: hidden; }

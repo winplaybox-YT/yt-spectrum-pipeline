@@ -951,6 +951,53 @@ document.querySelectorAll(".imgcard").forEach((card) => {
   });
 });
 
+async function makeWorkflowThumbnailPreview() {
+  const out = $("thumbPreview");
+  const msg = $("thumbPreviewMsg");
+  if (!state.source?.thumb && !state.images.poster?.el) {
+    msg.textContent = "Pehle source URL check karo.";
+    return;
+  }
+  try {
+    msg.textContent = "Preview bana raha hoon…";
+    const img = state.images.poster?.el || await loadImg(state.source.thumb);
+    const r = ratio();
+    const W = r === "9:16" ? 540 : 640;
+    const H = r === "9:16" ? 960 : 360;
+    const canvas = Object.assign(document.createElement("canvas"), { width: W, height: H });
+    const x = canvas.getContext("2d");
+    drawBg(x, img, W, H);
+    const grad = x.createLinearGradient(0, H * 0.35, 0, H);
+    grad.addColorStop(0, "rgba(28,4,6,0.05)");
+    grad.addColorStop(1, "rgba(16,2,4,0.88)");
+    x.fillStyle = grad;
+    x.fillRect(0, 0, W, H);
+    const headline = $("headline").value.trim() || cleanTopic(state.source.title) || "खास संदेश";
+    const words = headline.split(/\s+/).filter(Boolean);
+    const size = Math.max(28, Math.round(W / (words.length > 3 ? 10 : 7)));
+    x.font = `900 ${size}px Arial, sans-serif`;
+    x.textAlign = "center";
+    x.textBaseline = "middle";
+    x.lineWidth = Math.max(4, Math.round(size / 10));
+    x.strokeStyle = "#260308";
+    x.fillStyle = "#ffe14d";
+    const lines = [];
+    for (let i = 0; i < words.length; i += 3) lines.push(words.slice(i, i + 3).join(" "));
+    const top = H * (r === "9:16" ? 0.58 : 0.55) - ((lines.length - 1) * size * 0.6) / 2;
+    lines.forEach((line, i) => {
+      const y = top + i * size * 0.6;
+      x.strokeText(line, W / 2, y, W * 0.88);
+      x.fillText(line, W / 2, y, W * 0.88);
+    });
+    out.src = canvas.toDataURL("image/jpeg", 0.9);
+    out.classList.remove("hidden");
+    msg.textContent = "Preview source/poster image par based hai; final poster workflow banayega.";
+  } catch (e) {
+    msg.textContent = `Preview nahi bana: ${e.message}`;
+  }
+}
+$("thumbPreviewBtn").onclick = makeWorkflowThumbnailPreview;
+
 // ---------- step 3: overlay preview (same layout as the render: docs/layout.js is built from src/remotion/layout.ts) ----------
 const SPEC_COLORS = [
   ["auto", "Auto (poster se)", null],
