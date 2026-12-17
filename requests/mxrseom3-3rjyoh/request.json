@@ -1,0 +1,38 @@
+{
+  "url": "https://www.youtube.com/shorts/x4FZgFhkfmw",
+  "ratio": "auto",
+  "channelName": "DIGITAL IMMORTALS",
+  "showChannelBrand": true,
+  "thumbnailHeadline": "हर हर महादेव",
+  "thumbnailSubtitle": "हर हर महादेव · दिव्य एवं पावन स्तोत्र",
+  "thumbnailBadge": "संपूर्ण पाठ एवं शुभ फल",
+  "thumbnailBenefits": [
+    "संकट से रक्षा",
+    "सकारात्मक ऊर्जा",
+    "आत्मबल वृद्धि",
+    "मानसिक शांति"
+  ],
+  "spectrumStyle": "mirror",
+  "spectrumPosition": "bottom",
+  "spectrumSize": "l",
+  "spectrumDensity": "medium",
+  "captionStyle": "karaoke",
+  "captionSize": "m",
+  "captionPlacement": "below",
+  "captions": true,
+  "privacy": "public",
+  "autoContrast": true,
+  "aiDisclosure": false,
+  "owner": "myself",
+  "want": "lyrics",
+  "by": "Winplaybox",
+  "queue": {
+    "channel": "DIGITAL_IMMORTALS",
+    "inputs": {
+      "url": "https://www.youtube.com/shorts/x4FZgFhkfmw",
+      "upload": "true",
+      "schedule": "2026-12-21 08:30",
+      "ratio": "auto"
+    }
+  }
+}
