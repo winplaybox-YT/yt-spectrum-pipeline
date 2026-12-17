@@ -9,8 +9,10 @@
   "sourceUrl": "https://www.youtube.com/shorts/x4FZgFhkfmw",
   "ratio": "9:16",
   "publishAt": "2026-12-21T03:00:00Z",
-  "state": "failed",
-  "failedStage": "audio_ready",
+  "state": "scheduled",
+  "youtubeVideoId": "oI-M4sQGb2Q",
+  "youtubeUrl": "https://youtu.be/oI-M4sQGb2Q",
+  "thumbnailSet": true,
   "createdAt": "2026-12-17T16:44:32.217Z",
-  "updatedAt": "2026-12-17T17:05:05.468Z"
+  "updatedAt": "2026-12-17T19:57:45.388Z"
 }
