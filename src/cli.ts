@@ -23,7 +23,7 @@ const HELP = `yt-spectrum-pipeline
       --no-upload                stop after rendering (review the mp4/thumbnail first)
       --audio-file x.mp3         use a local mp3 instead of OVD (testing)
       --title "..."              source title for --audio-file runs without OVD/YouTube keys
-      --studio dir               Song to Short Studio request folder (request.json + optional poster/thumbnail image)
+      --studio dir               Song to Short Studio request folder (request.json + optional poster/thumbnail image/video.*)
       --schedule auto            next free daily slot (08:00 / 13:00 / 19:30 in --tz, after the latest scheduled video)
   list <channel-url>  Preview what a channel expands to (no jobs created)
   inspect <video-url> Inspect an existing YouTube video (1 quota unit)
@@ -84,8 +84,8 @@ async function main() {
       };
       if (values.studio) {
         const st = loadStudioRequest(path.resolve(values.studio));
-        req = { ...req, urls: [st.url], ratio: (values.ratio as EnqueueRequest["ratio"]) ?? st.ratio, studio: { options: st.options, posterFile: st.posterFile, thumbnailFile: st.thumbnailFile, logoFile: st.logoFile } };
-        logger.info({ request: st.options.request, poster: st.posterFile ? "user" : "generated", thumbnail: st.thumbnailFile ? "user" : "generated", logo: st.logoFile ? "user" : "default" }, "studio request");
+        req = { ...req, urls: [st.url], ratio: (values.ratio as EnqueueRequest["ratio"]) ?? st.ratio, studio: { options: st.options, posterFile: st.posterFile, thumbnailFile: st.thumbnailFile, videoFile: st.videoFile, logoFile: st.logoFile } };
+        logger.info({ request: st.options.request, poster: st.posterFile ? "user" : st.videoFile ? "video-frame" : "generated", thumbnail: st.thumbnailFile ? "user" : "poster-plus-title", video: st.videoFile ? "user" : "none", logo: st.logoFile ? "user" : "default" }, "studio request");
       }
       if (!req.urls.length) throw new Error("run: give at least one URL (or --batch)");
       const orch = new PipelineOrchestrator(cfg, logger);

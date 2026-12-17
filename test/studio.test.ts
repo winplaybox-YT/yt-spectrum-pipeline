@@ -34,6 +34,19 @@ describe("studio request", () => {
     expect(() => loadStudioRequest(dir)).toThrow();
   });
 
+  it("selects assets by supported names deterministically and discovers video.mp4", async () => {
+    const dir = tmp("req-video-");
+    fs.writeFileSync(path.join(dir, "request.json"), JSON.stringify({ url: "https://youtu.be/aaaaaaaaaaa" }));
+    await solid(path.join(dir, "poster.png"), 10, 10, { r: 0, g: 0, b: 0 });
+    await solid(path.join(dir, "poster.jpg"), 10, 10, { r: 1, g: 1, b: 1 });
+    fs.writeFileSync(path.join(dir, "video.mp4"), "video");
+    fs.writeFileSync(path.join(dir, "video.txt"), "not a video");
+    const r = loadStudioRequest(dir);
+    expect(r.posterFile).toMatch(/poster\.jpg$/);
+    expect(r.videoFile).toMatch(/video\.mp4$/);
+    expect(r.options).toMatchObject({ userPoster: true, userVideo: true });
+  });
+
   it("validates and keeps the spectrum + caption options", () => {
     const dir = tmp("req-");
     const write = (extra: object) => fs.writeFileSync(path.join(dir, "request.json"), JSON.stringify({ url: "https://youtu.be/aaaaaaaaaaa", ...extra }));

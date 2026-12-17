@@ -8,7 +8,7 @@ import { fetchWithTimeout } from "./lib/http.js";
 import { nextSlot, parseInterval, toUtcIso } from "./lib/time.js";
 import { ImageGenerator } from "./imageGenerator.js";
 import { LIMITS, MetadataGenerator, clampBytes, normalizeTags, slugifyKeyword } from "./metadataGenerator.js";
-import { fitUserPoster, fitUserThumbnail, measureContrast, posterPalette } from "./studio.js";
+import { extractVideoFrame, fitUserPoster, fitUserThumbnail, measureContrast, posterPalette } from "./studio.js";
 import { barCountFor } from "./remotion/layout.js";
 import { reportProgress } from "./progress.js";
 
@@ -36,12 +36,14 @@ export function applyStudioMetadata(meta: GeneratedMetadata, studio?: StudioOpti
 }
 
 const USER_IMAGE = /^user-(poster|thumbnail|logo)\.(jpe?g|png|webp)$/i;
+const USER_VIDEO = /^user-video\.(mp4|m4v|mov|webm)$/i;
 
 export interface StudioInput {
   options: StudioOptions;
   /** The user's own images; each one replaces the generated poster / thumbnail / logo. */
   posterFile?: string;
   thumbnailFile?: string;
+  videoFile?: string;
   logoFile?: string;
 }
 
@@ -400,12 +402,13 @@ export class PipelineOrchestrator {
     // Re-run of the same request (e.g. after a quota pause): keep what was already built.
     if (studio.options.request && job.options.studio?.request === studio.options.request) return job;
     const dir = this.workDir(job);
-    for (const f of fs.readdirSync(dir)) if (USER_IMAGE.test(f)) fs.rmSync(path.join(dir, f), { force: true });
+    for (const f of fs.readdirSync(dir)) if (USER_IMAGE.test(f) || USER_VIDEO.test(f)) fs.rmSync(path.join(dir, f), { force: true });
     if (studio.posterFile) fs.copyFileSync(studio.posterFile, path.join(dir, `user-poster${path.extname(studio.posterFile).toLowerCase()}`));
     if (studio.thumbnailFile) fs.copyFileSync(studio.thumbnailFile, path.join(dir, `user-thumbnail${path.extname(studio.thumbnailFile).toLowerCase()}`));
+    if (studio.videoFile) fs.copyFileSync(studio.videoFile, path.join(dir, `user-video${path.extname(studio.videoFile).toLowerCase()}`));
     if (studio.logoFile) fs.copyFileSync(studio.logoFile, path.join(dir, `user-logo${path.extname(studio.logoFile).toLowerCase()}`));
     for (const f of ["poster.jpg", "poster-credit.txt", "thumbnail-base.jpg", "thumbnail.jpg", "video.mp4"]) fs.rmSync(path.join(dir, f), { force: true });
-    const options = { ...job.options, studio: { ...studio.options, userPoster: !!studio.posterFile, userThumbnail: !!studio.thumbnailFile, ...(studio.logoFile ? { userLogo: true } : {}), appliedAt: new Date().toISOString() } };
+    const options = { ...job.options, studio: { ...studio.options, userPoster: !!studio.posterFile, userThumbnail: !!studio.thumbnailFile, userVideo: !!studio.videoFile, ...(studio.logoFile ? { userLogo: true } : {}), appliedAt: new Date().toISOString() } };
     const state: JobState = job.state === "pending" || !job.source ? "pending" : "audio_ready";
     const assets = { ...job.assets, posterPath: undefined, thumbnailBasePath: undefined, thumbnailPath: undefined, videoPath: undefined, imageCredit: undefined };
     return this.store.setState(job.id, state, { options, assets, metadata: undefined, failedStage: undefined, lastError: undefined, publishAt: publishAt ?? job.publishAt });
@@ -413,6 +416,11 @@ export class PipelineOrchestrator {
 
   private userImage(dir: string, kind: "poster" | "thumbnail" | "logo"): string | undefined {
     const f = fs.readdirSync(dir).find((n) => USER_IMAGE.test(n) && n.toLowerCase().startsWith(`user-${kind}.`));
+    return f ? path.join(dir, f) : undefined;
+  }
+
+  private userVideo(dir: string): string | undefined {
+    const f = fs.readdirSync(dir).find((n) => USER_VIDEO.test(n));
     return f ? path.join(dir, f) : undefined;
   }
 
@@ -622,11 +630,18 @@ export class PipelineOrchestrator {
         const creditPath = path.join(dir, "poster-credit.txt");
         const userPoster = studio?.userPoster ? this.userImage(dir, "poster") : undefined;
         const userThumbnail = studio?.userThumbnail ? this.userImage(dir, "thumbnail") : undefined;
+        const userVideo = studio?.userVideo ? this.userVideo(dir) : undefined;
         const userLogo = studio?.userLogo ? this.userImage(dir, "logo") : undefined;
         if (!fileOk(posterPath) && userPoster) {
           await fitUserPoster(userPoster, job.ratio, posterPath);
           fs.rmSync(creditPath, { force: true });
           log.info("poster from the user's upload");
+        } else if (!fileOk(posterPath) && userVideo) {
+          const framePath = path.join(dir, "video-frame.jpg");
+          await extractVideoFrame(userVideo, framePath);
+          await fitUserPoster(framePath, job.ratio, posterPath);
+          fs.rmSync(creditPath, { force: true });
+          log.info("poster from the uploaded video's representative frame");
         } else if (!fileOk(posterPath)) {
           const { credit } = await this.images.poster(metadata, job.ratio, job.idempotencyKey, posterPath);
           if (credit) fs.writeFileSync(creditPath, credit);
@@ -641,6 +656,8 @@ export class PipelineOrchestrator {
           await fitUserThumbnail(userThumbnail, job.ratio, thumbnailPath);
           log.info("thumbnail from the user's upload");
         } else if (!fileOk(thumbnailPath)) {
+          // No thumbnail upload: the final poster (uploaded, video frame, or generated)
+          // is the background that receives the metadata title overlay.
           await this.images.thumbnail(metadata, job.ratio, job.idempotencyKey, posterPath, thumbnailBasePath, thumbnailPath, job.id, {
             channelName: studio?.channelName ?? this.cfg.CHANNEL_NAME,
             channelLogoPath: userLogo,

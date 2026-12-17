@@ -215,5 +215,7 @@ export interface StudioOptions {
   /** The user uploaded these images; they replace the generated ones. */
   userPoster?: boolean;
   userThumbnail?: boolean;
+  /** The user supplied video.(mp4|m4v|mov|webm); its representative frame can replace the generated poster. */
+  userVideo?: boolean;
   userLogo?: boolean;
 }

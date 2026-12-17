@@ -1,5 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import sharp from "sharp";
 import { z } from "zod";
 import { overlayLayout, paletteFromPixels, scrimFor, type LayoutInput } from "./remotion/layout.js";
@@ -58,22 +60,31 @@ export interface StudioRequest {
   options: StudioOptions;
   posterFile?: string;
   thumbnailFile?: string;
+  videoFile?: string;
   logoFile?: string;
 }
 
 const IMAGE = /^(poster|thumbnail|logo)\.(jpe?g|png|webp)$/i;
+const VIDEO = /^video\.(mp4|m4v|mov|webm)$/i;
 const blank = (s?: string) => (s?.trim() ? s.trim() : undefined);
+const run = promisify(execFile);
 
-/** Read a studio request folder: request.json + optional poster / thumbnail / logo.(jpg|png|webp). */
+function findAsset(files: string[], kind: string, pattern: RegExp): string | undefined {
+  return files.filter((name) => pattern.test(name) && name.toLowerCase().startsWith(`${kind}.`)).sort((a, b) => a.localeCompare(b))[0];
+}
+
+/** Read a studio request folder: request.json + optional poster / thumbnail / logo images and video.(mp4|m4v|mov|webm). */
 export function loadStudioRequest(dir: string): StudioRequest {
   const raw = RequestSchema.parse(JSON.parse(fs.readFileSync(path.join(dir, "request.json"), "utf8")));
-  const files = fs.readdirSync(dir).filter((f) => IMAGE.test(f));
+  const files = fs.readdirSync(dir);
   const find = (kind: string) => {
-    const f = files.find((n) => n.toLowerCase().startsWith(`${kind}.`));
+    const f = findAsset(files, kind, IMAGE);
     return f ? path.join(dir, f) : undefined;
   };
   const posterFile = find("poster");
   const thumbnailFile = find("thumbnail");
+  const videoName = findAsset(files, "video", VIDEO);
+  const videoFile = videoName ? path.join(dir, videoName) : undefined;
   const logoFile = find("logo");
   const tags = raw.tags?.map((t) => t.trim()).filter(Boolean);
   const benefits = raw.thumbnailBenefits?.map((b) => b.trim()).filter(Boolean);
@@ -82,6 +93,7 @@ export function loadStudioRequest(dir: string): StudioRequest {
     ratio: raw.ratio,
     posterFile,
     thumbnailFile,
+    videoFile,
     logoFile,
     options: {
       request: path.basename(path.resolve(dir)),
@@ -115,9 +127,16 @@ export function loadStudioRequest(dir: string): StudioRequest {
       aiDisclosure: raw.aiDisclosure,
       userPoster: !!posterFile,
       userThumbnail: !!thumbnailFile,
+      userVideo: !!videoFile,
       ...(logoFile ? { userLogo: true } : {}),
     },
   };
+}
+
+/** Extract a representative frame for a workflow video when no poster image was supplied. */
+export async function extractVideoFrame(input: string, outPath: string): Promise<string> {
+  await run("ffmpeg", ["-y", "-v", "error", "-i", input, "-vf", "thumbnail,scale=1920:1920:force_original_aspect_ratio=decrease", "-frames:v", "1", outPath]);
+  return outPath;
 }
 
 /**
