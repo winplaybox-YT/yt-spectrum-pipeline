@@ -1,0 +1,18 @@
+{
+  "assets": {},
+  "attempts": [],
+  "options": {
+    "upload": true
+  },
+  "id": "8e133fa57fffd057",
+  "idempotencyKey": "8e133fa57fffd057f2bb001122f32ffd8c8502990372584a301c409291d33763",
+  "sourceUrl": "https://www.youtube.com/shorts/eIz4nQv7HBQ",
+  "ratio": "9:16",
+  "publishAt": "2026-12-26T00:00:00Z",
+  "state": "scheduled",
+  "youtubeVideoId": "ovE9Yz89J2o",
+  "youtubeUrl": "https://youtu.be/ovE9Yz89J2o",
+  "thumbnailSet": true,
+  "createdAt": "2026-12-24T13:36:46.140Z",
+  "updatedAt": "2026-12-24T13:46:46.090Z"
+}
