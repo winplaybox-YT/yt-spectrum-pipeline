@@ -1,7 +1,17 @@
 {
-  "status": "running",
+  "status": "done",
   "upload": true,
   "run": "https://github.com/winplaybox-YT/yt-spectrum-pipeline/actions/runs/50231828745",
-  "updatedAt": "2026-12-24T12:11:57.518Z",
-  "jobs": []
+  "updatedAt": "2026-12-24T12:13:18.584Z",
+  "jobs": [
+    {
+      "state": "scheduled",
+      "ratio": "9:16",
+      "title": "Hanuman chalisa Short Fast With Hindi Lyrics | जय श्री राम #hanumanchalisa #hanumanchalisha #Shorts",
+      "youtubeUrl": "https://youtu.be/HA6wLC4rtII",
+      "onYoutube": true,
+      "publishAt": "2026-12-21T23:30:00Z",
+      "thumbnailSet": true
+    }
+  ]
 }
