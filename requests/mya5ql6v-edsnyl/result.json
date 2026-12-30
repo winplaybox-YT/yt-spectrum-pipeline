@@ -1,7 +1,15 @@
 {
-  "status": "running",
+  "status": "failed",
   "upload": true,
   "run": "https://github.com/winplaybox-YT/yt-spectrum-pipeline/actions/runs/52757687338",
-  "updatedAt": "2026-12-30T13:15:53.421Z",
-  "jobs": []
+  "updatedAt": "2026-12-30T13:20:18.692Z",
+  "jobs": [
+    {
+      "state": "failed",
+      "ratio": "16:9",
+      "title": "https://www.youtube.com/watch?v=EakT1raDxJ4",
+      "publishAt": "2026-12-30T14:00:00Z",
+      "error": "fetch failed"
+    }
+  ]
 }
